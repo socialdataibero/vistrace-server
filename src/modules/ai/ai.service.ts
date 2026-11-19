@@ -1,7 +1,8 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
-import Anthropic from '@anthropic-ai/sdk';
 import type { Tool } from '@anthropic-ai/sdk/resources/messages';
 import { AiChatDto } from './dto/ai-chat.dto';
+import { runLlmChat } from './llm/llm-chat';
+import { resolveLlmConfig } from './llm/llm-config';
 
 const AI_GRAPH_TOOL_NAME = 'create_canvas_graph';
 
@@ -80,12 +81,6 @@ const canvasGraphTool: Tool = {
 
 @Injectable()
 export class AiService {
-  private getClient(): Anthropic {
-    const apiKey = process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) throw new InternalServerErrorException('ANTHROPIC_API_KEY environment variable is not set');
-    return new Anthropic({ apiKey });
-  }
-
   private buildSystemPrompt(context?: AiChatDto['context']): string {
     let system = `You are an AI data analyst assistant embedded in vistrace, a visual data analysis tool powered by DuckDB.
 
@@ -155,35 +150,23 @@ Rules for graph planning:
 
   async chat(dto: AiChatDto) {
     try {
-      const client = this.getClient();
+      const config = resolveLlmConfig();
 
-      const response = await client.messages.create({
-        model: 'claude-sonnet-4-6',
-        max_tokens: 1400,
+      const response = await runLlmChat(config, {
         system: this.buildSystemPrompt(dto.context),
         messages: dto.messages.map((m) => ({
           role: m.role,
           content: m.content,
         })),
-        tools: [canvasGraphTool],
-        tool_choice: {
-          type: 'tool',
-          name: AI_GRAPH_TOOL_NAME,
-          disable_parallel_tool_use: true,
+        tool: {
+          name: canvasGraphTool.name,
+          description: canvasGraphTool.description ?? '',
+          parameters: canvasGraphTool.input_schema,
         },
       });
 
-      let plan: Record<string, unknown> | null = null;
-      let textReply = '';
-
-      for (const block of response.content) {
-        if (block.type === 'tool_use' && block.name === AI_GRAPH_TOOL_NAME) {
-          plan = block.input as Record<string, unknown>;
-        }
-        if (block.type === 'text' && !textReply) {
-          textReply = block.text;
-        }
-      }
+      const plan = response.toolInput;
+      const textReply = response.text;
 
       const reply =
         (typeof plan?.summary === 'string' ? plan.summary.trim() : '') ||
@@ -194,8 +177,8 @@ Rules for graph planning:
         reply,
         plan,
         usage: {
-          input_tokens: response.usage.input_tokens,
-          output_tokens: response.usage.output_tokens,
+          input_tokens: response.usage.inputTokens,
+          output_tokens: response.usage.outputTokens,
         },
       };
     } catch (err) {

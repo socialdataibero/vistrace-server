@@ -1,0 +1,166 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`AiService characterization (default Anthropic path) request pins the full messages.create argument (system prompt and tool schema) 1`] = `
+{
+  "max_tokens": 1400,
+  "messages": [
+    {
+      "content": "Show sales by region as a bar chart",
+      "role": "user",
+    },
+    {
+      "content": "Which year?",
+      "role": "assistant",
+    },
+    {
+      "content": "2024 please",
+      "role": "user",
+    },
+  ],
+  "model": "claude-sonnet-4-6",
+  "system": "You are an AI data analyst assistant embedded in vistrace, a visual data analysis tool powered by DuckDB.
+
+You help users explore, transform, and visualize their data. You can:
+- Answer questions about the data and suggest SQL queries
+- Design new workflows made of canvas nodes and edges
+- Explain what charts or transformations would be useful
+- Help interpret patterns and insights in the data
+- Suggest which chart type best fits the data
+
+Always use the tool "create_canvas_graph".
+
+Rules for graph planning:
+- You can only create NEW nodes in the returned plan. Do not pretend to edit existing nodes.
+- If the user only wants an explanation, or the request is ambiguous, return empty nodes and edges.
+- Use only table names that appear in the provided context. Do not invent guessed or placeholder table names.
+- If there is exactly one available table and the user does not specify another, use that exact table name.
+- Reuse relevant existing nodes from the current canvas when they already provide the needed input.
+- You may connect NEW nodes to EXISTING nodes by referencing an existing node ref in edges[].from or edges[].to.
+- Every edge must reference either a nodes[].id from this plan or an existing node ref listed in the context below.
+- Never return an edge that only connects existing nodes to other existing nodes.
+- Prefer "group" for straightforward group-by + aggregation workflows.
+- If you create a "group" node, its config must include at least one groupByColumns value whenever source columns are available.
+- When the user asks for a chart by category/dimension and value/measure, prefer creating a complete flow with both the transformation node and the chart node.
+- Prefer "sql" for custom calculations, filters, renames, CASE logic, CTEs, or complex transformations.
+- Use "table" when a preview table would help.
+- Use "chart" for visualization and choose one supported chartType: bar, barX, barY, line, area, scatter, dot, histogram, pie, heatmap, box, stackedBar, waffle, waterfall, treemap, grid, link, choropleth, geoPoint, spike, arc, sankey.
+- When you need a specific chart variant from the catalog, also set chartCatalogId explicitly. Examples: grouped-bar, multi-series-line, bubble-chart, faceted-dodge, dot-map, spike-map, grid-cartogram.
+- When creating a chart node, fill its required field mappings whenever they can be inferred from the available columns.
+- For choropleth charts, set xColumn to the feature label or region key and yColumn to the numeric metric. Do not use the geometry column as xColumn.
+- For spike maps, set xColumn to the feature label or region key and lengthColumn to the numeric metric. Do not require or set yColumn.
+- For bubble maps, set xColumn to the feature label or region key and sizeColumn to the numeric metric when available. Do not require or set yColumn.
+- For grid cartograms, set xColumn and yColumn to numeric grid coordinates and colorColumn to the numeric value.
+- Use "join" only when two upstream inputs are needed.
+- Use "controls" only for interactive filtering controls.
+- Use "javascript" only when the user explicitly asks for JavaScript logic.
+- If there is already a matching From node for the requested table, prefer connecting downstream nodes to it instead of creating another From node.
+- For SQL nodes, DuckDB syntax is required and upstream aliases can be input, input1, input2, etc.
+- The summary must be concise, practical, and in the user's language.
+- Never say nodes were created if nodes is empty.
+
+## Available Tables
+
+**sales** (3 columns)
+  - region: VARCHAR
+  - amount: DOUBLE
+  - year: INTEGER
+**regions** (1 columns)
+  - code: VARCHAR
+
+## Canvas State
+Current canvas has 2 node(s).
+
+## Existing Nodes On Current Page
+
+- ref: node_a | type: from | status: success | From sales | columns: region, amount, year
+- ref: node_b | type: chart | status: idle | Empty chart
+Use the ref value whenever you want to connect a new node to one of these existing nodes.",
+  "tool_choice": {
+    "disable_parallel_tool_use": true,
+    "name": "create_canvas_graph",
+    "type": "tool",
+  },
+  "tools": [
+    {
+      "description": "Return a graph plan for NEW canvas nodes and edges to create in vistrace. Use empty nodes/edges when the user only wants an explanation or the request is too ambiguous.",
+      "input_schema": {
+        "properties": {
+          "edges": {
+            "description": "Directed connections between nodes in this plan. Use nodes[].id for new nodes and existing node refs from the context when you want to attach a new node to the current canvas. For joins, use toInputIndex 0 and 1 for left and right inputs.",
+            "items": {
+              "properties": {
+                "from": {
+                  "type": "string",
+                },
+                "to": {
+                  "type": "string",
+                },
+                "toInputIndex": {
+                  "type": "integer",
+                },
+              },
+              "required": [
+                "from",
+                "to",
+              ],
+              "type": "object",
+            },
+            "type": "array",
+          },
+          "focusNodeId": {
+            "description": "Optional node id the UI should focus after creation, usually the final chart or table node.",
+            "type": "string",
+          },
+          "nodes": {
+            "description": "New nodes to create, ordered roughly from upstream to downstream. Use only supported types.",
+            "items": {
+              "properties": {
+                "config": {
+                  "additionalProperties": true,
+                  "description": "Node config. Examples: from {tableName, filters, selectedColumns, sortColumn, sortDirection}; sql {query, autoRun}; group {groupByColumns, aggregations:[{column,function,alias}]}; join {joinType,leftColumn,rightColumn}; chart {chartType,chartCatalogId,xColumn,yColumn,x2Column,y2Column,colorColumn,sizeColumn,lengthColumn,labelColumn,facetColumn}; table {hiddenColumns,sortColumn,sortDirection}; distinct {columns}; controls {controls:[{type,column,label,value,min,max,options}]}; javascript {code}.",
+                  "type": "object",
+                },
+                "id": {
+                  "description": "Stable local id used only inside this plan, like source, group_1 or chart_final.",
+                  "type": "string",
+                },
+                "type": {
+                  "enum": [
+                    "from",
+                    "sql",
+                    "group",
+                    "join",
+                    "chart",
+                    "table",
+                    "distinct",
+                    "javascript",
+                    "controls",
+                  ],
+                  "type": "string",
+                },
+              },
+              "required": [
+                "id",
+                "type",
+              ],
+              "type": "object",
+            },
+            "type": "array",
+          },
+          "summary": {
+            "description": "Short assistant reply in the same language as the user. Be truthful: only say nodes were created when nodes is non-empty.",
+            "type": "string",
+          },
+        },
+        "required": [
+          "summary",
+          "nodes",
+          "edges",
+        ],
+        "type": "object",
+      },
+      "name": "create_canvas_graph",
+    },
+  ],
+}
+`;

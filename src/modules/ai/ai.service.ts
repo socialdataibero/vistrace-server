@@ -1,8 +1,18 @@
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import {
+  Injectable,
+  InternalServerErrorException,
+  Optional,
+} from '@nestjs/common';
 import type { Tool } from '@anthropic-ai/sdk/resources/messages';
 import { AiChatDto } from './dto/ai-chat.dto';
+import { callCompatible } from './llm/compatible.connector';
 import { runLlmChat } from './llm/llm-chat';
 import { resolveLlmConfig } from './llm/llm-config';
+import {
+  classifyChatError,
+  typedAddressChatMessage,
+} from './settings/ai-errors';
+import { AiSettingsService } from './settings/ai-settings.service';
 
 const AI_GRAPH_TOOL_NAME = 'create_canvas_graph';
 
@@ -81,6 +91,8 @@ const canvasGraphTool: Tool = {
 
 @Injectable()
 export class AiService {
+  constructor(@Optional() private readonly settings?: AiSettingsService) {}
+
   private buildSystemPrompt(context?: AiChatDto['context']): string {
     let system = `You are an AI data analyst assistant embedded in vistrace, a visual data analysis tool powered by DuckDB.
 
@@ -149,21 +161,31 @@ Rules for graph planning:
   }
 
   async chat(dto: AiChatDto) {
+    let pinned: typeof fetch | undefined;
     try {
-      const config = resolveLlmConfig();
+      const active = this.settings
+        ? await this.settings.resolveActive()
+        : { config: resolveLlmConfig() };
+      const fetchImpl = active.fetchImpl;
+      pinned = fetchImpl;
 
-      const response = await runLlmChat(config, {
-        system: this.buildSystemPrompt(dto.context),
-        messages: dto.messages.map((m) => ({
-          role: m.role,
-          content: m.content,
-        })),
-        tool: {
-          name: canvasGraphTool.name,
-          description: canvasGraphTool.description ?? '',
-          parameters: canvasGraphTool.input_schema,
+      const response = await runLlmChat(
+        active.config,
+        {
+          system: this.buildSystemPrompt(dto.context),
+          messages: dto.messages.map((m) => ({
+            role: m.role,
+            content: m.content,
+          })),
+          tool: {
+            name: canvasGraphTool.name,
+            description: canvasGraphTool.description ?? '',
+            parameters: canvasGraphTool.input_schema,
+          },
         },
-      });
+        // Editable addresses always use the compatible connector.
+        fetchImpl ? (c, r) => callCompatible(c, r, fetchImpl) : undefined,
+      );
 
       const plan = response.toolInput;
       const textReply = response.text;
@@ -182,9 +204,21 @@ Rules for graph planning:
         },
       };
     } catch (err) {
-      throw new InternalServerErrorException(
-        err instanceof Error ? err.message : 'Unknown error',
-      );
+      const code = classifyChatError(err);
+      // A typed address's answer body and network reason never reach the browser.
+      const message = pinned
+        ? typedAddressChatMessage(err, code)
+        : err instanceof Error
+          ? err.message
+          : 'Unknown error';
+      throw code
+        ? new InternalServerErrorException({
+            statusCode: 500,
+            error: 'Internal Server Error',
+            message,
+            code,
+          })
+        : new InternalServerErrorException(message);
     }
   }
 }

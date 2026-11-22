@@ -135,3 +135,94 @@ de usarlo con datos sensibles. Las llaves no aparecen en mensajes de error ni en
 
 Los tres conectores se probaron con **respuestas simuladas**, no con llaves reales. La primera petición real con cada
 proveedor es la verdadera prueba: haz una consulta sencilla en el lienzo después de cambiar la configuración.
+
+## Configuración desde la aplicación
+
+La pantalla «Configurar asistente» guarda el proveedor, el modelo, la dirección del servidor, la llave y los límites
+en MongoDB, en la colección `aisettings`. Hay **un solo documento** para toda la instalación (`scope: 'installation'`).
+
+**Precedencia.** Si hay configuración guardada, el chat usa esa. Si no la hay (o se borra desde la pantalla), las
+variables de entorno de arriba funcionan exactamente igual que antes.
+
+### Endpoints
+
+Todos piden sesión iniciada (`JwtAuthGuard`). Solo las cuentas con rol `ADMIN` pueden cambiar algo; las cuentas Ibero
+entran siempre como `USER`, así que nunca pueden.
+
+| Método y ruta            | Quién      | Qué hace                                                                                                           |
+| ------------------------ | ---------- | ------------------------------------------------------------------------------------------------------------------ |
+| `GET /ai/settings`       | cualquiera | Qué proveedor y modelo usa el chat y de dónde salen (`saved`, `env` o `none`). Solo `ADMIN` ve el detalle guardado |
+| `PUT /ai/settings`       | `ADMIN`    | Guarda la configuración (20 por minuto)                                                                            |
+| `DELETE /ai/settings`    | `ADMIN`    | Borra la configuración guardada; se vuelve a las variables de entorno (20 por minuto)                              |
+| `POST /ai/settings/test` | `ADMIN`    | Prueba la conexión pidiendo la lista de modelos al proveedor; no guarda nada (10 por minuto)                       |
+
+Ninguna respuesta incluye la llave ni su versión cifrada; solo `hasKey`, si se puede descifrar (`keyReadable`) y,
+para llaves de 12 caracteres o más, sus últimos 4 caracteres (`keyHint`).
+
+### Proveedores
+
+| Proveedor    | Conector     | Dirección                                                       | Llave       |
+| ------------ | ------------ | --------------------------------------------------------------- | ----------- |
+| `anthropic`  | `anthropic`  | fija: `https://api.anthropic.com/v1`                            | obligatoria |
+| `openai`     | `openai`     | fija: `https://api.openai.com/v1`                               | obligatoria |
+| `gemini`     | `compatible` | fija: `https://generativelanguage.googleapis.com/v1beta/openai` | obligatoria |
+| `ollama`     | `compatible` | editable, sugerida `http://localhost:11434/v1`                  | opcional    |
+| `lmstudio`   | `compatible` | editable, sugerida `http://localhost:1234/v1`                   | opcional    |
+| `compatible` | `compatible` | editable, sin sugerencia                                        | opcional    |
+
+En los proveedores con dirección fija se ignora cualquier dirección que mande el cliente. El esfuerzo de razonamiento
+solo se guarda con `openai`.
+
+**La llave guardada no viaja a otro sitio.** Para reutilizarla sin volver a escribirla (`useSavedKey`), el proveedor
+tiene que ser el mismo y, si la dirección es editable, también la dirección. Si no, la respuesta es
+`saved_key_mismatch` y hay que escribir la llave otra vez.
+
+### Cómo se protege la llave
+
+Se guarda cifrada con AES-256-GCM. La clave de cifrado se deriva de `AI_SETTINGS_SECRET` o, si no está definida, de
+`JWT_KEY`. **Si cambia ese secreto, la llave guardada ya no se puede descifrar**: la pantalla lo indica
+(`keyReadable: false`), el chat responde `ai_key_unreadable` y hay que escribir la llave de nuevo.
+
+### Direcciones permitidas
+
+`AI_SETTINGS_ALLOW_PRIVATE_HOSTS` (`true` o `false`) decide si se aceptan direcciones locales o privadas
+(`localhost`, `127.0.0.1`, `192.168.…`, `10.…`). Si no se define, se permiten solo con `NODE_ENV=development` o
+`NODE_ENV=test`; sin `NODE_ENV` (la imagen de Docker no lo define) se rechazan. Para usar Ollama o LM Studio en local
+sin esos valores, defina `AI_SETTINGS_ALLOW_PRIVATE_HOSTS=true`. Las
+direcciones link-local y de metadatos de la nube (`169.254.169.254`, `metadata.google.internal`), `0.0.0.0`, multicast
+y reservadas se rechazan **siempre**. La dirección se vuelve a comprobar en cada mensaje del chat.
+
+Las peticiones a una dirección escrita a mano (Ollama, LM Studio y «Otro compatible»), tanto la prueba de conexión
+como el chat, no usan el `fetch` normal sino `settings/pinned-fetch.ts`: el nombre se resuelve **una sola vez** por
+petición, la conexión va únicamente a una dirección que pasó las reglas de arriba (aunque el DNS cambie entre la
+comprobación y la conexión) y **nunca se siguen redirecciones**: un 3xx se trata como respuesta de error. El
+certificado TLS se sigue verificando contra el nombre escrito. Los proveedores con dirección fija y las variables de
+entorno siguen usando el `fetch` de siempre.
+
+### Códigos de error de `/ai/chat`
+
+Cuando el error es reconocible, la respuesta 500 lleva además un campo `code` (el `message` sigue siendo el de antes):
+
+| `code`                 | Significado                                                 |
+| ---------------------- | ----------------------------------------------------------- |
+| `ai_not_configured`    | Falta configurar el asistente o una variable está mal       |
+| `ai_invalid_key`       | El proveedor rechazó la llave                               |
+| `ai_no_access`         | La llave no tiene acceso (403)                              |
+| `ai_quota`             | Sin saldo, crédito o cuota                                  |
+| `ai_rate_limited`      | Demasiadas peticiones; probar más tarde                     |
+| `ai_model_not_found`   | El modelo no existe                                         |
+| `ai_tools_unsupported` | El modelo no admite herramientas                            |
+| `ai_unreachable`       | No hay conexión con el servidor                             |
+| `ai_timeout`           | El proveedor no respondió a tiempo                          |
+| `ai_truncated`         | Se alcanzó el límite de tokens de salida antes del plan     |
+| `ai_key_unreadable`    | La llave guardada no se puede descifrar (cambió el secreto) |
+| `ai_blocked_address`   | La dirección guardada no está permitida                     |
+
+Los demás errores siguen como antes, sin `code`.
+
+### Servidores de modelos locales
+
+Las instrucciones del asistente son largas: el servidor local necesita una ventana de contexto suficiente. Ollama
+usa 4k por defecto en equipos con menos de 24 GB de VRAM, lo que corta las instrucciones; súbela con
+`OLLAMA_CONTEXT_LENGTH` (por ejemplo `OLLAMA_CONTEXT_LENGTH=16384`) antes de arrancarlo. En LM Studio, ajusta la
+longitud de contexto al cargar el modelo.

@@ -3,13 +3,16 @@ import { AI_PROVIDER_IDS } from './ai-providers';
 import type { AiProviderId } from './ai-providers';
 
 // The assistant settings saved from the "Configurar asistente" screen. There
-// is one document per installation; the API key is only stored sealed.
-
-export const AI_SETTINGS_SCOPE = 'installation';
+// is one document per account; the API key is only stored sealed.
 
 @Schema({ timestamps: true, collection: 'aisettings' })
 export class AiSettings {
-  /** Always AI_SETTINGS_SCOPE. */
+  /**
+   * Owner key of the account (settingsOwnerKey in ai-owner.ts). Requests never
+   * read a document of the former installation-wide settings (scope
+   * 'installation'): AiSettingsService.onModuleInit moves it to the account
+   * that saved it and deletes it.
+   */
   @Prop({ required: true, unique: true, index: true })
   scope!: string;
 
@@ -36,6 +39,7 @@ export class AiSettings {
   @Prop({ type: String, default: null })
   reasoningEffort!: string | null;
 
+  /** User name of the account that saved the settings. */
   @Prop({ type: String, default: null })
   updatedBy!: string | null;
 }

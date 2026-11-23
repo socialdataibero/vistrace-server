@@ -14,6 +14,10 @@ El proveedor se elige **por configuración**, sin tocar código, con uno de tres
 **Las llaves viven solo en el `.env` del backend.** Nunca en el frontend y nunca en git. La configuración se lee en
 cada petición, así que basta con cambiar el `.env` y reiniciar el proceso.
 
+> **Ahora cada cuenta conecta su propio modelo** (sección «Configuración desde la aplicación», al final): su llave se
+> guarda cifrada en MongoDB. El chat solo usa las variables de este apartado para las cuentas **sin** configuración
+> propia, y únicamente con `AI_USE_SERVER_KEY=true`.
+
 ## Variables
 
 Los valores vacíos o con solo espacios cuentan como no definidos.
@@ -138,23 +142,50 @@ proveedor es la verdadera prueba: haz una consulta sencilla en el lienzo despué
 
 ## Configuración desde la aplicación
 
-La pantalla «Configurar asistente» guarda el proveedor, el modelo, la dirección del servidor, la llave y los límites
-en MongoDB, en la colección `aisettings`. Hay **un solo documento** para toda la instalación (`scope: 'installation'`).
+**Cada cuenta conecta su propio modelo.** Desde la pantalla «Configurar asistente», cada cuenta (local o de Ibero
+Data) guarda su proveedor, su modelo, la dirección del servidor, su llave y sus límites en MongoDB, en la colección
+`aisettings`: **un documento por cuenta**. Solo las peticiones de esa cuenta usan esa configuración, así que el
+consumo se cobra en la cuenta del proveedor de quien puso la llave. Ninguna cuenta puede leer, usar, probar,
+sobrescribir ni borrar la configuración de otra; el rol no cambia nada (tampoco `ADMIN`).
 
-**Precedencia.** Si hay configuración guardada, el chat usa esa. Si no la hay (o se borra desde la pantalla), las
-variables de entorno de arriba funcionan exactamente igual que antes.
+Cada documento se identifica con `scope: 'user:<origen>:<usuario>'`: el origen es `local` o `ibero` y el usuario va en
+minúsculas. Así, una cuenta local y una de Ibero Data con el mismo nombre de usuario tienen configuraciones distintas.
+Los espacios alrededor del usuario no se recortan, igual que en el inicio de sesión: «ana» y «ana » son cuentas
+distintas.
+
+**Configuración guardada con la versión anterior.** Esa versión guardaba un solo documento para toda la instalación
+(`scope: 'installation'`). Al arrancar, el servidor lo pasa una vez a la cuenta local que lo guardó (`updatedBy`), con
+la misma llave cifrada, salvo que esa cuenta ya tenga configuración propia; después lo borra siempre, para que no quede
+ninguna llave sin dueño. Si la base de datos falla, solo se registra el nombre del error, el arranque sigue y se vuelve
+a intentar en el siguiente arranque. Las peticiones nunca leen ese documento.
+
+Las cuentas de visitante (usuarios que terminan en `@public.ibero-data`) no pueden guardar una llave.
+
+**Precedencia.** Si la cuenta tiene configuración propia, su chat usa esa. Si no la tiene (o la borra), el chat usa el
+modelo y la llave del `.env` del servidor (las variables de arriba, exactamente como antes) **solo si**
+`AI_USE_SERVER_KEY=true`; ese consumo se cobra en la cuenta del servidor. Sin esa variable (el valor por defecto), la
+cuenta tiene que conectar su propio modelo: `/ai/chat` responde 500 con `code: 'ai_not_configured'` sin llamar a
+ningún proveedor.
+
+| Variable            | Significado                                                               | Valor por defecto |
+| ------------------- | ------------------------------------------------------------------------- | ----------------- |
+| `AI_USE_SERVER_KEY` | `true` presta el modelo del `.env` a las cuentas sin configuración propia | no se presta      |
 
 ### Endpoints
 
-Todos piden sesión iniciada (`JwtAuthGuard`). Solo las cuentas con rol `ADMIN` pueden cambiar algo; las cuentas Ibero
-entran siempre como `USER`, así que nunca pueden.
+Todos piden sesión iniciada (`JwtAuthGuard`), pero ningún rol: cada cuenta solo ve y cambia su propia configuración.
+El rol solo cuenta para las direcciones locales o privadas, y solo con `AI_SETTINGS_ALLOW_PRIVATE_HOSTS=true` (ver
+«Direcciones permitidas»).
 
-| Método y ruta            | Quién      | Qué hace                                                                                                           |
-| ------------------------ | ---------- | ------------------------------------------------------------------------------------------------------------------ |
-| `GET /ai/settings`       | cualquiera | Qué proveedor y modelo usa el chat y de dónde salen (`saved`, `env` o `none`). Solo `ADMIN` ve el detalle guardado |
-| `PUT /ai/settings`       | `ADMIN`    | Guarda la configuración (20 por minuto)                                                                            |
-| `DELETE /ai/settings`    | `ADMIN`    | Borra la configuración guardada; se vuelve a las variables de entorno (20 por minuto)                              |
-| `POST /ai/settings/test` | `ADMIN`    | Prueba la conexión pidiendo la lista de modelos al proveedor; no guarda nada (10 por minuto)                       |
+| Método y ruta            | Qué hace                                                                                                                         |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /ai/settings`       | Qué proveedor y modelo usa el chat de la cuenta y de dónde salen (`saved`, `env` o `none`), con el detalle de lo que ella guardó |
+| `PUT /ai/settings`       | Guarda la configuración de la cuenta (20 por minuto)                                                                             |
+| `DELETE /ai/settings`    | Borra la configuración de la cuenta (20 por minuto)                                                                              |
+| `POST /ai/settings/test` | Prueba la conexión pidiendo la lista de modelos al proveedor; no guarda nada (10 por minuto)                                     |
+
+`canEdit` es `false` para las cuentas de visitante: guardar, probar o borrar les responde 403 con
+`code: 'visitor_account'` (ver «Códigos de error de `/ai/settings`»).
 
 Ninguna respuesta incluye la llave ni su versión cifrada; solo `hasKey`, si se puede descifrar (`keyReadable`) y,
 para llaves de 12 caracteres o más, sus últimos 4 caracteres (`keyHint`).
@@ -173,24 +204,40 @@ para llaves de 12 caracteres o más, sus últimos 4 caracteres (`keyHint`).
 En los proveedores con dirección fija se ignora cualquier dirección que mande el cliente. El esfuerzo de razonamiento
 solo se guarda con `openai`.
 
-**La llave guardada no viaja a otro sitio.** Para reutilizarla sin volver a escribirla (`useSavedKey`), el proveedor
-tiene que ser el mismo y, si la dirección es editable, también la dirección. Si no, la respuesta es
-`saved_key_mismatch` y hay que escribir la llave otra vez.
+**La llave guardada no viaja a otro sitio.** Para reutilizarla sin volver a escribirla (`useSavedKey`) solo cuenta la
+llave que guardó la misma cuenta, y el proveedor tiene que ser el mismo y, si la dirección es editable, también la
+dirección. Si no, la respuesta es `saved_key_mismatch` y hay que escribir la llave otra vez.
 
 ### Cómo se protege la llave
 
 Se guarda cifrada con AES-256-GCM. La clave de cifrado se deriva de `AI_SETTINGS_SECRET` o, si no está definida, de
-`JWT_KEY`. **Si cambia ese secreto, la llave guardada ya no se puede descifrar**: la pantalla lo indica
-(`keyReadable: false`), el chat responde `ai_key_unreadable` y hay que escribir la llave de nuevo.
+`JWT_KEY`. **Si cambia ese secreto, ninguna llave guardada se puede descifrar**: la pantalla lo indica
+(`keyReadable: false`), el chat responde `ai_key_unreadable` y cada cuenta tiene que escribir su llave de nuevo.
 
 ### Direcciones permitidas
 
-`AI_SETTINGS_ALLOW_PRIVATE_HOSTS` (`true` o `false`) decide si se aceptan direcciones locales o privadas
-(`localhost`, `127.0.0.1`, `192.168.…`, `10.…`). Si no se define, se permiten solo con `NODE_ENV=development` o
-`NODE_ENV=test`; sin `NODE_ENV` (la imagen de Docker no lo define) se rechazan. Para usar Ollama o LM Studio en local
-sin esos valores, defina `AI_SETTINGS_ALLOW_PRIVATE_HOSTS=true`. Las
-direcciones link-local y de metadatos de la nube (`169.254.169.254`, `metadata.google.internal`), `0.0.0.0`, multicast
-y reservadas se rechazan **siempre**. La dirección se vuelve a comprobar en cada mensaje del chat.
+Cualquier cuenta puede escribir una dirección pública. Quién puede usar direcciones locales o privadas (`localhost`,
+`127.0.0.1`, `::1`, `192.168.…`, `10.…`) lo decide quien opera el servidor con `AI_SETTINGS_ALLOW_PRIVATE_HOSTS` (no
+importan las mayúsculas ni los espacios alrededor):
+
+| Valor                               | Quién puede usar direcciones locales o privadas                 |
+| ----------------------------------- | --------------------------------------------------------------- |
+| `all`                               | Toda cuenta que puede guardar configuración (no los visitantes) |
+| `true`                              | Solo las cuentas `ADMIN`                                        |
+| sin definir, o cualquier otro valor | Nadie (es el valor por defecto)                                 |
+
+`NODE_ENV` no cambia nada: un servidor mal configurado no abre su red. **En un servidor compartido, deje la variable
+sin definir**: cualquiera puede crear una cuenta `USER`, y ninguna debe poder hacer que el servidor pida datos a sus
+propios servicios o a equipos de su red interna. `all` es para un equipo de una sola persona o una instalación local
+que solo escucha en `127.0.0.1`; `true`, para cuando solo las cuentas `ADMIN` necesitan Ollama o LM Studio. Las
+cuentas de Ibero Data entran siempre como `USER`, así que con `true` no pueden usarlas.
+
+Cuando la cuenta no puede usarlas, `privateHostsAllowed` de `GET /ai/settings` es `false` y guardar o probar una
+dirección así responde `blocked_address`. La dirección se vuelve a comprobar en cada mensaje del chat con la regla y el
+rol de ese momento: si ya no se permite, el chat responde `ai_blocked_address` aunque se haya guardado antes. Las
+direcciones link-local y de metadatos de la nube (`169.254.169.254`, `metadata.google.internal` y también las que caen
+dentro de rangos privados: `fd00:ec2::…` de AWS, `fd20:ce::…` de Google Cloud y `100.100.100.200` de Alibaba Cloud),
+`0.0.0.0`, multicast y reservadas se rechazan **siempre**, para todas las cuentas y con cualquier valor.
 
 Las peticiones a una dirección escrita a mano (Ollama, LM Studio y «Otro compatible»), tanto la prueba de conexión
 como el chat, no usan el `fetch` normal sino `settings/pinned-fetch.ts`: el nombre se resuelve **una sola vez** por
@@ -205,7 +252,7 @@ Cuando el error es reconocible, la respuesta 500 lleva además un campo `code` (
 
 | `code`                 | Significado                                                 |
 | ---------------------- | ----------------------------------------------------------- |
-| `ai_not_configured`    | Falta configurar el asistente o una variable está mal       |
+| `ai_not_configured`    | La cuenta no tiene modelo conectado o una variable está mal |
 | `ai_invalid_key`       | El proveedor rechazó la llave                               |
 | `ai_no_access`         | La llave no tiene acceso (403)                              |
 | `ai_quota`             | Sin saldo, crédito o cuota                                  |
@@ -219,6 +266,14 @@ Cuando el error es reconocible, la respuesta 500 lleva además un campo `code` (
 | `ai_blocked_address`   | La dirección guardada no está permitida                     |
 
 Los demás errores siguen como antes, sin `code`.
+
+### Códigos de error de `/ai/settings`
+
+| Respuesta | `code`            | Significado                                                                                     |
+| --------- | ----------------- | ----------------------------------------------------------------------------------------------- |
+| 403       | `visitor_account` | Una cuenta de visitante (o una petición sin cuenta utilizable) intentó guardar, probar o borrar |
+
+Se responde antes de consultar la base de datos o la red.
 
 ### Servidores de modelos locales
 

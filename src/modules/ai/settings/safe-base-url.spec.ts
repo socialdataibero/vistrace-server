@@ -3,10 +3,11 @@ import {
   type AddressErrorCode,
   type HostLookup,
   type IpClass,
+  type PrivateHostsMode,
   assertAllowedAddress,
   classifyIp,
   normalizeBaseUrl,
-  privateHostsAllowed,
+  privateHostsMode,
   resolveAllowedAddresses,
 } from './safe-base-url';
 
@@ -107,6 +108,18 @@ describe('classifyIp', () => {
     ['64:ff9b::a9fe:a9fe', 'link_local'],
     ['64:ff9b::7f00:1', 'loopback'],
     ['64:ff9b::8.8.8.8', 'public'],
+    // Cloud metadata inside private ranges (AWS, Google Cloud, Alibaba Cloud):
+    // classed with link-local, so they stay refused where private ones are not.
+    ['fd00:ec2::254', 'link_local'],
+    ['fd00:ec2::23', 'link_local'],
+    ['FD00:0EC2:0:0:0:0:0:254', 'link_local'],
+    ['fd00:ec2:0:1::254', 'private'],
+    ['fd20:ce::254', 'link_local'],
+    ['fd20:cf::254', 'private'],
+    ['100.100.100.200', 'link_local'],
+    ['::ffff:100.100.100.200', 'link_local'],
+    ['64:ff9b::6464:64c8', 'link_local'],
+    ['100.100.100.201', 'private'],
     // Not an IP address: fail closed.
     ['', 'reserved'],
     ['localhost', 'reserved'],
@@ -127,52 +140,67 @@ describe('classifyIp', () => {
   });
 });
 
-describe('privateHostsAllowed', () => {
+describe('privateHostsMode', () => {
   it.each([
-    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'true' }, true],
-    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'TRUE' }, true],
-    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: '  True  ' }, true],
-    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'false' }, false],
-    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: ' FALSE ' }, false],
-    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'true', NODE_ENV: 'production' }, true],
+    // Every account that can store settings.
+    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'all' }, 'all'],
+    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'ALL' }, 'all'],
+    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: '  All  ' }, 'all'],
+    // Only ADMIN accounts.
+    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'true' }, 'admins'],
+    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'TRUE' }, 'admins'],
+    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: '  True  ' }, 'admins'],
+    // Unset or anything else: nobody (fails closed).
+    [{}, 'none'],
+    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: '' }, 'none'],
+    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: '   ' }, 'none'],
+    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'false' }, 'none'],
+    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'none' }, 'none'],
+    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'admins' }, 'none'],
+    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'yes' }, 'none'],
+    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: '1' }, 'none'],
+    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'all users' }, 'none'],
+    // NODE_ENV plays no part.
+    [{ NODE_ENV: 'development' }, 'none'],
+    [{ NODE_ENV: 'test' }, 'none'],
+    [{ NODE_ENV: 'production' }, 'none'],
     [
-      { AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'false', NODE_ENV: 'development' },
-      false,
+      { AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'no', NODE_ENV: 'development' },
+      'none',
     ],
-    [{ NODE_ENV: 'production' }, false],
-    [{ NODE_ENV: 'development' }, true],
-    [{ NODE_ENV: 'test' }, true],
-    // Unrecognised values fall back to NODE_ENV.
-    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'yes', NODE_ENV: 'production' }, false],
-    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: '1', NODE_ENV: 'production' }, false],
-    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: '', NODE_ENV: 'production' }, false],
-    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'no' }, false],
-    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'no', NODE_ENV: 'development' }, true],
-    // Fails closed: an unset or unknown NODE_ENV counts as production.
-    [{}, false],
-    [{ NODE_ENV: '' }, false],
-    [{ NODE_ENV: 'staging' }, false],
-  ] as Array<[NodeJS.ProcessEnv, boolean]>)('%j → %s', (env, expected) => {
-    expect(privateHostsAllowed(env)).toBe(expected);
-  });
+    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: '', NODE_ENV: 'test' }, 'none'],
+    [
+      { AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'true', NODE_ENV: 'production' },
+      'admins',
+    ],
+    [{ AI_SETTINGS_ALLOW_PRIVATE_HOSTS: 'all', NODE_ENV: 'production' }, 'all'],
+  ] as Array<[NodeJS.ProcessEnv, PrivateHostsMode]>)(
+    '%j → %s',
+    (env, expected) => {
+      expect(privateHostsMode(env)).toBe(expected);
+    },
+  );
 
-  it('reads process.env by default', () => {
-    const saved = {
-      allow: process.env.AI_SETTINGS_ALLOW_PRIVATE_HOSTS,
-      nodeEnv: process.env.NODE_ENV,
-    };
+  it('reads process.env by default, whatever NODE_ENV says', () => {
+    const names = ['AI_SETTINGS_ALLOW_PRIVATE_HOSTS', 'NODE_ENV'] as const;
+    const saved = names.map((name) => process.env[name]);
     try {
-      process.env.AI_SETTINGS_ALLOW_PRIVATE_HOSTS = 'false';
-      expect(privateHostsAllowed()).toBe(false);
+      process.env.NODE_ENV = 'development';
+      delete process.env.AI_SETTINGS_ALLOW_PRIVATE_HOSTS;
+      expect(privateHostsMode()).toBe('none');
+      process.env.NODE_ENV = 'test';
+      expect(privateHostsMode()).toBe('none');
       process.env.AI_SETTINGS_ALLOW_PRIVATE_HOSTS = 'true';
-      expect(privateHostsAllowed()).toBe(true);
+      expect(privateHostsMode()).toBe('admins');
+      process.env.NODE_ENV = 'production';
+      process.env.AI_SETTINGS_ALLOW_PRIVATE_HOSTS = 'all';
+      expect(privateHostsMode()).toBe('all');
     } finally {
-      if (saved.allow === undefined) {
-        delete process.env.AI_SETTINGS_ALLOW_PRIVATE_HOSTS;
-      } else {
-        process.env.AI_SETTINGS_ALLOW_PRIVATE_HOSTS = saved.allow;
-      }
-      process.env.NODE_ENV = saved.nodeEnv;
+      names.forEach((name, i) => {
+        const value = saved[i];
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      });
     }
   });
 });
@@ -335,6 +363,33 @@ describe('assertAllowedAddress', () => {
     {
       url: 'http://metadata.google.internal./',
       allowPrivate: true,
+      expected: 'blocked_address',
+    },
+    // Cloud metadata inside private ranges: refused even with allowPrivate.
+    {
+      url: 'http://[fd00:ec2::254]/latest',
+      allowPrivate: true,
+      expected: 'blocked_address',
+    },
+    {
+      url: 'http://[fd20:ce::254]/computeMetadata/v1',
+      allowPrivate: true,
+      expected: 'blocked_address',
+    },
+    {
+      url: 'http://100.100.100.200/latest',
+      allowPrivate: true,
+      expected: 'blocked_address',
+    },
+    {
+      url: 'http://[::ffff:100.100.100.200]/latest',
+      allowPrivate: true,
+      expected: 'blocked_address',
+    },
+    {
+      url: 'https://api.example.com/v1',
+      allowPrivate: true,
+      lookup: ['fd00:ec2::254'],
       expected: 'blocked_address',
     },
     // Unspecified / multicast / reserved.

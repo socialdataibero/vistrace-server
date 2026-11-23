@@ -16,8 +16,11 @@ class Emitter {
   private listeners = new Map<string, Listener[]>();
   destroyed = false;
 
-  on(event: string, listener: Listener): this {
-    this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener]);
+  // Generic so the fakes accept the typed listeners of the interfaces they
+  // implement ((chunk) => …, () => …, (err) => …).
+  on<A extends unknown[]>(event: string, listener: (...args: A) => void): this {
+    const stored = listener as Listener;
+    this.listeners.set(event, [...(this.listeners.get(event) ?? []), stored]);
     return this;
   }
 

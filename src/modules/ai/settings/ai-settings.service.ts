@@ -1,11 +1,27 @@
-// Reads and writes the assistant settings saved from the application, and
-// turns them into the LlmConfig the chat uses.
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+// Reads and writes the assistant settings each account saves from the
+// application, and turns them into the LlmConfig the chat uses. Every request
+// reads and writes only the caller's own document: { scope: settingsOwnerKey }.
+// At start, onModuleInit moves the former installation-wide document.
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  OnModuleInit,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { ConfigService } from '../../../shared/config/config.service';
+import { UserRoleEnum } from '../../users/enums/user-role.enum';
 import { resolveLlmConfig } from '../llm/llm-config';
 import type { LlmConfig, LlmProviderName } from '../llm/llm.types';
+import { ACCOUNT_NOT_CONFIGURED_MESSAGE } from './ai-errors';
+import {
+  AiRequestUser,
+  canStoreSettings,
+  serverKeyAllowed,
+  settingsOwnerKey,
+} from './ai-owner';
 import {
   AI_PROVIDERS,
   AiProviderId,
@@ -13,7 +29,7 @@ import {
   isAiProviderId,
 } from './ai-providers';
 import { SaveAiSettingsDto, TestAiConnectionDto } from './ai-settings.dto';
-import { AI_SETTINGS_SCOPE, AiSettings } from './ai-settings.schema';
+import { AiSettings } from './ai-settings.schema';
 import {
   ListedModel,
   listProviderModels,
@@ -25,7 +41,7 @@ import {
   AddressError,
   assertAllowedAddress,
   normalizeBaseUrl,
-  privateHostsAllowed,
+  privateHostsMode,
 } from './safe-base-url';
 import {
   deriveSettingsKey,
@@ -35,11 +51,15 @@ import {
 } from './secret-box';
 
 export interface AiSettingsView {
+  /** False for visitor accounts and requests without a usable account. */
   canEdit: boolean;
+  /** saved: the caller's own settings; env: the server's model (AI_USE_SERVER_KEY). */
   source: 'saved' | 'env' | 'none';
   /** What the chat will use; provider is an AiProviderId (saved) or a connector name (env). */
   active: { provider: string; model: string } | null;
+  /** Whether this account may use loopback and private addresses. */
   privateHostsAllowed: boolean;
+  /** The caller's own settings, never another account's. */
   saved: null | {
     provider: AiProviderId;
     model: string;
@@ -101,7 +121,6 @@ const ADDRESS_MESSAGES: Record<AddressError['code'], string> = {
   unreachable: 'The server address could not be resolved',
 };
 
-/** An expected failure of a settings rule. Messages are fixed sentences. */
 /** MongoDB's duplicate key error (E11000). */
 function isDuplicateKeyError(err: unknown): boolean {
   return (
@@ -111,6 +130,7 @@ function isDuplicateKeyError(err: unknown): boolean {
   );
 }
 
+/** An expected failure of a settings rule. Messages are fixed sentences. */
 class SettingsRuleError extends Error {
   readonly code: RuleCode;
 
@@ -128,8 +148,35 @@ interface ResolvedAddress {
   stored: string | null;
 }
 
+/** An account allowed to store settings. */
+interface StoringAccount {
+  /** settingsOwnerKey of the account: the only scope its requests touch. */
+  owner: string;
+  username: string;
+}
+
+/** Scope of the single document kept by the former installation-wide version. */
+const INSTALLATION_SCOPE = 'installation';
+
+/** Fields of that document that are not copied to the account's document. */
+const NOT_MOVED_FIELDS: ReadonlySet<string> = new Set([
+  '_id',
+  'scope',
+  'createdAt',
+  'updatedAt',
+  '__v',
+  'deleted',
+  'deletedAt',
+]);
+
+/**
+ * Models whose installation-wide document was already handled. A process has
+ * one AiSettings model, so the move runs at most once per process.
+ */
+const installationMoveRan = new WeakSet<object>();
+
 @Injectable()
-export class AiSettingsService {
+export class AiSettingsService implements OnModuleInit {
   private readonly logger = new Logger(AiSettingsService.name);
 
   constructor(
@@ -137,30 +184,44 @@ export class AiSettingsService {
     private readonly config: ConfigService,
   ) {}
 
-  async getView(canEdit: boolean): Promise<AiSettingsView> {
-    const doc = await this.findDoc();
+  /**
+   * Moves the settings saved by the former installation-wide version to the
+   * account that saved them. A failure is logged (error name only) and never
+   * stops the start.
+   */
+  async onModuleInit(): Promise<void> {
+    if (installationMoveRan.has(this.model)) return;
+    installationMoveRan.add(this.model);
+    try {
+      await this.moveInstallationSettings();
+    } catch (err) {
+      const name = err instanceof Error ? err.name : typeof err;
+      this.logger.warn(
+        `Could not move the assistant settings saved for the whole installation (${name})`,
+      );
+    }
+  }
+
+  /**
+   * What the caller's chat uses: its own settings when it has some, otherwise
+   * the server's model only when AI_USE_SERVER_KEY allows it.
+   */
+  async getView(
+    user: AiRequestUser | undefined | null,
+  ): Promise<AiSettingsView> {
+    const doc = await this.findOwnDoc(settingsOwnerKey(user));
     const view: AiSettingsView = {
-      canEdit,
+      canEdit: canStoreSettings(user),
       source: 'none',
       active: null,
-      privateHostsAllowed: privateHostsAllowed(),
+      privateHostsAllowed: privateHostsAllowedFor(user),
       saved: null,
     };
 
     if (doc) {
       view.source = 'saved';
       view.active = { provider: doc.provider, model: doc.model };
-    } else {
-      try {
-        const env = resolveLlmConfig();
-        view.source = 'env';
-        view.active = { provider: env.provider, model: env.model };
-      } catch {
-        // Not configured through the environment either.
-      }
-    }
-
-    if (canEdit && doc) {
+      // The caller's own data; never the key nor its sealed value.
       view.saved = {
         provider: doc.provider,
         model: doc.model,
@@ -173,14 +234,23 @@ export class AiSettingsService {
         updatedAt: toIso(doc.updatedAt),
         updatedBy: doc.updatedBy ?? null,
       };
+    } else if (serverKeyAllowed()) {
+      try {
+        const env = resolveLlmConfig();
+        view.source = 'env';
+        view.active = { provider: env.provider, model: env.model };
+      } catch {
+        // The server's model is not configured either.
+      }
     }
     return view;
   }
 
   async save(
     dto: SaveAiSettingsDto,
-    username: string,
+    user: AiRequestUser | undefined | null,
   ): Promise<AiSettingsView> {
+    const { owner, username } = storingAccount(user);
     const model = typeof dto.model === 'string' ? dto.model.trim() : '';
     let address: ResolvedAddress;
     let apiKey: string | undefined;
@@ -189,8 +259,12 @@ export class AiSettingsService {
         throw new SettingsRuleError('model_required');
       }
       const preset = presetOf(dto.provider);
-      address = await resolveAddress(preset, dto.baseUrl);
-      apiKey = await this.resolveKey(dto, preset, address);
+      address = await resolveAddress(
+        preset,
+        dto.baseUrl,
+        privateHostsAllowedFor(user),
+      );
+      apiKey = await this.resolveKey(dto, preset, address, owner);
     } catch (err) {
       throw toBadRequest(err);
     }
@@ -200,10 +274,10 @@ export class AiSettingsService {
     const upsert = () =>
       this.model
         .findOneAndUpdate(
-          { scope: AI_SETTINGS_SCOPE },
+          { scope: owner },
           {
             $set: {
-              scope: AI_SETTINGS_SCOPE,
+              scope: owner,
               provider: dto.provider,
               model,
               baseUrl: address.stored,
@@ -233,27 +307,34 @@ export class AiSettingsService {
       if (!isDuplicateKeyError(err)) throw err;
       await upsert();
     }
-    return this.getView(true);
+    return this.getView(user);
   }
 
-  async remove(): Promise<AiSettingsView> {
-    await this.model.deleteMany({ scope: AI_SETTINGS_SCOPE }).exec();
-    return this.getView(true);
+  /** Deletes the caller's own settings only. */
+  async remove(
+    user: AiRequestUser | undefined | null,
+  ): Promise<AiSettingsView> {
+    const { owner } = storingAccount(user);
+    await this.model.deleteMany({ scope: owner }).exec();
+    return this.getView(user);
   }
 
-  async test(dto: TestAiConnectionDto): Promise<AiTestResult> {
+  async test(
+    dto: TestAiConnectionDto,
+    user: AiRequestUser | undefined | null,
+  ): Promise<AiTestResult> {
+    // Outside the try: a refused account gets 403, not { ok: false }.
+    const { owner } = storingAccount(user);
+    const allowPrivate = privateHostsAllowedFor(user);
     let apiKey: string | undefined;
     try {
       const preset = presetOf(dto.provider);
-      const address = await resolveAddress(preset, dto.baseUrl);
-      apiKey = await this.resolveKey(dto, preset, address);
+      const address = await resolveAddress(preset, dto.baseUrl, allowPrivate);
+      apiKey = await this.resolveKey(dto, preset, address, owner);
       const input = { provider: preset.id, baseUrl: address.url, apiKey };
       const models = preset.fixedBaseUrl
         ? await listProviderModels(input)
-        : await listProviderModels(
-            input,
-            this.createPinnedFetch(privateHostsAllowed()),
-          );
+        : await listProviderModels(input, this.createPinnedFetch(allowPrivate));
       return { ok: true, models };
     } catch (err) {
       if (err instanceof SettingsRuleError || err instanceof AddressError) {
@@ -278,11 +359,14 @@ export class AiSettingsService {
   }
 
   /**
-   * The configuration the chat uses: the saved settings when there are some,
-   * otherwise the environment variables exactly as before.
+   * The configuration the caller's chat uses: its own settings when it has
+   * some; otherwise the environment variables exactly as before, but only
+   * when AI_USE_SERVER_KEY allows it.
    */
-  async resolveActiveLlmConfig(): Promise<LlmConfig> {
-    return (await this.resolveActive()).config;
+  async resolveActiveLlmConfig(
+    user: AiRequestUser | undefined | null,
+  ): Promise<LlmConfig> {
+    return (await this.resolveActive(user)).config;
   }
 
   /**
@@ -290,18 +374,24 @@ export class AiSettingsService {
    * fetch (one checked resolution, no redirects) for editable addresses,
    * undefined (the global fetch) for fixed providers and the environment.
    */
-  async resolveActive(): Promise<ActiveLlmSettings> {
+  async resolveActive(
+    user: AiRequestUser | undefined | null,
+  ): Promise<ActiveLlmSettings> {
     let doc: SettingsDoc | null;
     try {
-      doc = await this.findDoc();
+      doc = await this.findOwnDoc(settingsOwnerKey(user));
     } catch (err) {
       // Fail instead of silently sending the conversation to the provider of
-      // the environment when an administrator may have configured another.
+      // the environment when the account may have configured its own.
       const name = err instanceof Error ? err.name : typeof err;
       this.logger.warn(`Could not read the saved assistant settings (${name})`);
       throw new Error('The assistant settings could not be read');
     }
-    if (!doc) return { config: resolveLlmConfig() };
+    if (!doc) {
+      // The server's key is only used when the server opts in.
+      if (serverKeyAllowed()) return { config: resolveLlmConfig() };
+      throw new Error(ACCOUNT_NOT_CONFIGURED_MESSAGE);
+    }
 
     if (!isAiProviderId(doc.provider)) {
       throw new Error('The saved assistant settings name an unknown provider');
@@ -322,9 +412,10 @@ export class AiSettingsService {
       if (preset.connector !== 'anthropic') baseUrl = preset.fixedBaseUrl;
     } else {
       if (!doc.baseUrl) throw new AddressError('invalid_address');
-      // Checked on every call: the name may now resolve somewhere else.
+      // Checked on every call: the name may now resolve somewhere else, and
+      // the operator's rule or the account's role may have changed.
       baseUrl = normalizeBaseUrl(doc.baseUrl);
-      const allowPrivate = privateHostsAllowed();
+      const allowPrivate = privateHostsAllowedFor(user);
       await assertAllowedAddress(baseUrl, { allowPrivate });
       fetchImpl = this.createPinnedFetch(allowPrivate);
     }
@@ -352,11 +443,55 @@ export class AiSettingsService {
     return createPinnedFetch({ allowPrivate });
   }
 
-  private async findDoc(): Promise<SettingsDoc | null> {
-    const doc = await this.model
-      .findOne({ scope: AI_SETTINGS_SCOPE })
+  /**
+   * The former version kept one document for the whole installation. Copies
+   * it to the account that saved it unless that account already has its own
+   * settings, then deletes it in every case: no sealed key is left without
+   * an owner. Requests never read that document.
+   */
+  private async moveInstallationSettings(): Promise<void> {
+    const doc = (await this.model
+      .findOne({ scope: INSTALLATION_SCOPE })
       .lean()
-      .exec();
+      .exec()) as Record<string, unknown> | null;
+    if (!doc) return;
+
+    // Only local ADMIN accounts could save it; Ibero accounts are never ADMIN.
+    const target = settingsOwnerKey({
+      username: doc.updatedBy,
+      source: 'local',
+    });
+    let moved = false;
+    if (target !== null && !(await this.findOwnDoc(target))) {
+      const fields = Object.fromEntries(
+        Object.entries(doc).filter(([name]) => !NOT_MOVED_FIELDS.has(name)),
+      );
+      // The sealed key is copied as is: same secret, still readable.
+      await this.model
+        .findOneAndUpdate(
+          { scope: target },
+          { $set: { ...fields, scope: target } },
+          { upsert: true, returnDocument: 'after' },
+        )
+        .lean()
+        .exec();
+      moved = true;
+    }
+    await this.model.deleteMany({ scope: INSTALLATION_SCOPE }).exec();
+    this.logger.log(
+      moved
+        ? 'Moved the assistant settings saved for the whole installation to the account that saved them'
+        : 'Deleted the assistant settings saved for the whole installation without moving them (no saving account, or it already has its own)',
+    );
+  }
+
+  /**
+   * The document of one owner key. Without a key (no usable account) there is
+   * nothing to read: the database is never asked for an unscoped document.
+   */
+  private async findOwnDoc(owner: string | null): Promise<SettingsDoc | null> {
+    if (owner === null) return null;
+    const doc = await this.model.findOne({ scope: owner }).lean().exec();
     return (doc as SettingsDoc | null) ?? null;
   }
 
@@ -377,19 +512,21 @@ export class AiSettingsService {
   }
 
   /**
-   * The key to use: a typed key wins; the saved key only for the same
-   * provider and the same address it was saved for.
+   * The key to use: a typed key wins; the saved key only from the caller's
+   * own document, and only for the same provider and the same address it was
+   * saved for.
    */
   private async resolveKey(
     dto: TestAiConnectionDto,
     preset: AiProviderPreset,
     address: ResolvedAddress,
+    owner: string,
   ): Promise<string | undefined> {
     const typed = typeof dto.apiKey === 'string' ? dto.apiKey.trim() : '';
     if (typed) return typed;
 
     if (dto.useSavedKey === true) {
-      const doc = await this.findDoc();
+      const doc = await this.findOwnDoc(owner);
       const sameTarget =
         !!doc &&
         !!doc.apiKeySealed &&
@@ -413,6 +550,30 @@ export class AiSettingsService {
   }
 }
 
+/**
+ * The caller's owner key and user name, or 403 for visitor accounts and
+ * requests without a usable account (before any database or network access).
+ */
+function storingAccount(
+  user: AiRequestUser | undefined | null,
+): StoringAccount {
+  const owner = settingsOwnerKey(user);
+  const username = user?.username;
+  if (
+    owner === null ||
+    typeof username !== 'string' ||
+    !canStoreSettings(user)
+  ) {
+    throw new ForbiddenException({
+      statusCode: 403,
+      error: 'Forbidden',
+      message: 'This account cannot store assistant settings',
+      code: 'visitor_account',
+    });
+  }
+  return { owner, username };
+}
+
 function presetOf(provider: unknown): AiProviderPreset {
   if (!isAiProviderId(provider)) {
     throw new SettingsRuleError('invalid_provider');
@@ -420,10 +581,30 @@ function presetOf(provider: unknown): AiProviderPreset {
   return AI_PROVIDERS[provider];
 }
 
+/**
+ * Whether this account may use loopback and private addresses, as the
+ * operator decides with AI_SETTINGS_ALLOW_PRIVATE_HOSTS (privateHostsMode):
+ * `all` lets every account that can store settings (single-user or local
+ * setups); `true` only ADMIN accounts, because on a shared server anyone can
+ * create a USER account and none may make the server reach its own services
+ * or its network (Ibero accounts are always USER); otherwise nobody may.
+ */
+function privateHostsAllowedFor(
+  user: AiRequestUser | undefined | null,
+): boolean {
+  const mode = privateHostsMode();
+  if (mode === 'all') return canStoreSettings(user);
+  if (mode === 'admins') {
+    return canStoreSettings(user) && user?.role === UserRoleEnum.ADMIN;
+  }
+  return false;
+}
+
 /** Fixed providers use their own URL; the others need a checked baseUrl. */
 async function resolveAddress(
   preset: AiProviderPreset,
   rawBaseUrl: string | undefined,
+  allowPrivate: boolean,
 ): Promise<ResolvedAddress> {
   if (preset.fixedBaseUrl) {
     return { url: preset.fixedBaseUrl, stored: null };
@@ -432,7 +613,7 @@ async function resolveAddress(
     throw new AddressError('invalid_address');
   }
   const url = normalizeBaseUrl(rawBaseUrl);
-  await assertAllowedAddress(url, { allowPrivate: privateHostsAllowed() });
+  await assertAllowedAddress(url, { allowPrivate });
   return { url, stored: url };
 }
 

@@ -1,9 +1,9 @@
 import { promises as dnsPromises } from 'node:dns';
 import { isIP } from 'node:net';
 
-// Validation of server addresses typed by an administrator (SSRF defence).
-// Error messages are fixed sentences: they never echo the address, the host
-// name, a resolved IP or a resolver error.
+// Validation of the server addresses each account types in its own assistant
+// settings (SSRF defence). Error messages are fixed sentences: they never echo
+// the address, the host name, a resolved IP or a resolver error.
 
 export type AddressErrorCode =
   | 'invalid_address'
@@ -39,25 +39,26 @@ export type IpClass =
 const MAX_URL_LENGTH = 2000;
 const METADATA_HOST = 'metadata.google.internal';
 
-/** Trimmed, lower-cased env value. */
-function readFlag(env: NodeJS.ProcessEnv, name: string): string | undefined {
-  return env[name]?.trim().toLowerCase();
-}
+/** Who may use loopback and private addresses. */
+export type PrivateHostsMode = 'none' | 'admins' | 'all';
 
 /**
- * Whether loopback and private addresses may be used.
- * `AI_SETTINGS_ALLOW_PRIVATE_HOSTS=true|false` wins; otherwise they are allowed
- * only with `NODE_ENV=development` or `NODE_ENV=test`. An unset NODE_ENV (the
- * Docker image sets none) counts as production: the check fails closed.
+ * Who may use loopback and private addresses, as the operator sets
+ * `AI_SETTINGS_ALLOW_PRIVATE_HOSTS` (trimmed, case-insensitive):
+ * - `all`: every account that can store settings (single-user or local
+ *   setups);
+ * - `true`: only ADMIN accounts;
+ * - unset or anything else: nobody.
+ * NODE_ENV plays no part: a misconfigured server never opens its network.
+ * Link-local, metadata and reserved addresses stay refused in every mode.
  */
-export function privateHostsAllowed(
+export function privateHostsMode(
   env: NodeJS.ProcessEnv = process.env,
-): boolean {
-  const flag = readFlag(env, 'AI_SETTINGS_ALLOW_PRIVATE_HOSTS');
-  if (flag === 'true') return true;
-  if (flag === 'false') return false;
-  const nodeEnv = readFlag(env, 'NODE_ENV');
-  return nodeEnv === 'development' || nodeEnv === 'test';
+): PrivateHostsMode {
+  const flag = env.AI_SETTINGS_ALLOW_PRIVATE_HOSTS?.trim().toLowerCase();
+  if (flag === 'all') return 'all';
+  if (flag === 'true') return 'admins';
+  return 'none';
 }
 
 /** `origin + pathname` without trailing slashes, or AddressError. */
@@ -89,9 +90,12 @@ export function normalizeBaseUrl(raw: string): string {
 // --- IP classification -----------------------------------------------------
 
 function classifyIpv4(ip: string): IpClass {
-  const [a, b] = ip.split('.').map(Number);
+  const [a, b, c, d] = ip.split('.').map(Number);
   if (a === 0) return 'unspecified';
   if (a === 127) return 'loopback';
+  // Alibaba Cloud's metadata service sits inside 100.64/10: classed with
+  // link-local so it stays refused where private addresses are allowed.
+  if (a === 100 && b === 100 && c === 100 && d === 200) return 'link_local';
   if (a === 10) return 'private';
   if (a === 172 && b >= 16 && b <= 31) return 'private';
   if (a === 192 && b === 168) return 'private';
@@ -163,6 +167,17 @@ function classifyIpv6(ip: string): IpClass {
   // Deprecated IPv4-compatible ::a.b.c.d (::/96): never a legitimate
   // destination, and some stacks route it to the embedded IPv4.
   if (firstFiveZero && g5 === 0) return 'reserved';
+  // Cloud metadata services inside fc00::/7, classed with link-local so they
+  // stay refused where private addresses are allowed: AWS fd00:ec2::/64
+  // (instance metadata fd00:ec2::254, EKS Pod Identity fd00:ec2::23) and
+  // Google Cloud fd20:ce::/64 (fd20:ce::254).
+  if (
+    g2 === 0 &&
+    g3 === 0 &&
+    ((g0 === 0xfd00 && g1 === 0x0ec2) || (g0 === 0xfd20 && g1 === 0x00ce))
+  ) {
+    return 'link_local';
+  }
   if ((g0 & 0xfe00) === 0xfc00) return 'private';
   if ((g0 & 0xffc0) === 0xfe80) return 'link_local';
   if ((g0 & 0xff00) === 0xff00) return 'multicast';

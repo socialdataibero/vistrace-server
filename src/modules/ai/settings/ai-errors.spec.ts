@@ -1,5 +1,6 @@
 import { LlmHttpError } from '../llm/llm.types';
 import {
+  ACCOUNT_NOT_CONFIGURED_MESSAGE,
   AiChatErrorCode,
   classifyChatError,
   typedAddressChatMessage,
@@ -85,6 +86,7 @@ describe('classifyChatError', () => {
   });
 
   it.each<[string, AiChatErrorCode]>([
+    ['No assistant model is configured for this account', 'ai_not_configured'],
     ['ANTHROPIC_API_KEY environment variable is not set', 'ai_not_configured'],
     ['AI_BASE_URL must be an http or https URL', 'ai_not_configured'],
     ['AI_MAX_OUTPUT_TOKENS must be a positive integer', 'ai_not_configured'],
@@ -100,6 +102,25 @@ describe('classifyChatError', () => {
     ],
   ])('maps the plain error "%s" to %s', (message, code) => {
     expect(classifyChatError(new Error(message))).toBe(code);
+  });
+
+  it('the account rule matches its exact message only', () => {
+    expect(ACCOUNT_NOT_CONFIGURED_MESSAGE).toBe(
+      'No assistant model is configured for this account',
+    );
+    for (const message of [
+      `Proxy said: ${ACCOUNT_NOT_CONFIGURED_MESSAGE}`,
+      `${ACCOUNT_NOT_CONFIGURED_MESSAGE}.`,
+      ACCOUNT_NOT_CONFIGURED_MESSAGE.toLowerCase(),
+    ]) {
+      expect(classifyChatError(new Error(message))).toBeUndefined();
+    }
+    // A provider's HTTP error that repeats it is not "not configured".
+    expect(
+      classifyChatError(
+        new LlmHttpError(ACCOUNT_NOT_CONFIGURED_MESSAGE, 500, 'compatible'),
+      ),
+    ).toBeUndefined();
   });
 
   it('returns undefined for an unknown error', () => {

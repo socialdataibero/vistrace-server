@@ -16,6 +16,13 @@ export type AiChatErrorCode =
   | 'ai_key_unreadable'
   | 'ai_blocked_address';
 
+/**
+ * Thrown by AiSettingsService.resolveActive when the account has no settings
+ * of its own and the server does not lend its environment model.
+ */
+export const ACCOUNT_NOT_CONFIGURED_MESSAGE =
+  'No assistant model is configured for this account';
+
 const QUOTA_TEXT = /quota|credit|billing|spend/i;
 const BILLING_TEXT = /credit balance|billing/i;
 const API_KEY_TEXT = /api[ _-]?key/i;
@@ -48,9 +55,13 @@ function classifyHttpError(err: LlmHttpError): AiChatErrorCode | undefined {
   return undefined;
 }
 
-/** Messages of the plain errors thrown by the existing config and HTTP code. */
+/**
+ * Messages of the plain errors thrown by the existing config and HTTP code,
+ * and by the per-account settings (an account without a model).
+ */
 function classifyMessage(message: string): AiChatErrorCode | undefined {
   if (
+    message === ACCOUNT_NOT_CONFIGURED_MESSAGE ||
     /environment variable is not set$/.test(message) ||
     /^AI_[A-Z_]+ must /.test(message)
   ) {

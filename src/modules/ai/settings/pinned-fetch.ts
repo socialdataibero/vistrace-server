@@ -1,9 +1,10 @@
-// A small `fetch` for requests to addresses typed by an administrator (Ollama,
-// LM Studio, other compatible servers). The host name is resolved and checked
-// exactly once per call, and the connection can only go to an address that
-// passed the rules: a DNS answer that changes between the check and the
-// connection (rebinding) cannot move it elsewhere. Redirects are never
-// followed. Messages built here never contain header values or the body.
+// A small `fetch` for requests to the addresses each account types in its own
+// assistant settings (Ollama, LM Studio, other compatible servers). The host
+// name is resolved and checked exactly once per call, and the connection can
+// only go to an address that passed the rules: a DNS answer that changes
+// between the check and the connection (rebinding) cannot move it elsewhere.
+// Redirects are never followed. Messages built here never contain header
+// values or the body.
 import * as http from 'node:http';
 import * as https from 'node:https';
 import {
@@ -190,7 +191,7 @@ export function createPinnedFetch(options: PinnedFetchOptions): typeof fetch {
     new Headers(init.headers).forEach((value, name) => {
       headers[name] = value;
     });
-    // The name the administrator typed, so virtual hosts and TLS still work.
+    // The name the account typed, so virtual hosts and TLS still work.
     headers.host = url.host;
     if (!headers['accept-encoding']) headers['accept-encoding'] = 'identity';
     if (body) headers['content-length'] = String(body.length);

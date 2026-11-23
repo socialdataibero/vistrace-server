@@ -1,7 +1,7 @@
 import type { LlmProviderName } from '../llm/llm.types';
 
-// Providers an administrator can pick from the "Configurar asistente" screen.
-// Each one maps onto one of the existing connectors.
+// Providers each account can pick for its own settings from the "Configurar
+// asistente" screen. Each one maps onto one of the existing connectors.
 
 export const AI_PROVIDER_IDS = [
   'anthropic',
@@ -77,7 +77,7 @@ export function isAiProviderId(value: unknown): value is AiProviderId {
   );
 }
 
-/** True when the administrator types the server address (no fixed URL). */
+/** True when the account types the server address itself (no fixed URL). */
 export function providerHasEditableAddress(id: AiProviderId): boolean {
   return !AI_PROVIDERS[id].fixedBaseUrl;
 }

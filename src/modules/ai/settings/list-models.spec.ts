@@ -87,7 +87,7 @@ describe('getJson', () => {
   });
 
   it('turns a fetch failure into ProviderNetworkError without the URL', async () => {
-    const mock: FetchMock = jest.fn(() =>
+    const mock = jest.fn<Promise<Response>, [string, RequestInit]>(() =>
       Promise.reject(new TypeError('fetch failed for http://u:p@host.test')),
     );
     const promise = getJson({
@@ -403,14 +403,16 @@ describe('listProviderModels', () => {
     it('maps a TimeoutError to timeout', async () => {
       const timeout = new Error('The operation was aborted due to timeout');
       timeout.name = 'TimeoutError';
-      const mock: FetchMock = jest.fn(() => Promise.reject(timeout));
+      const mock = jest.fn<Promise<Response>, [string, RequestInit]>(() =>
+        Promise.reject(timeout),
+      );
       const err = await failure(listProviderModels(openai, asFetch(mock)));
       expect(err.code).toBe('timeout');
       expect(err.status).toBeUndefined();
     });
 
     it('maps a network failure to unreachable', async () => {
-      const mock: FetchMock = jest.fn(() =>
+      const mock = jest.fn<Promise<Response>, [string, RequestInit]>(() =>
         Promise.reject(new TypeError('fetch failed')),
       );
       const err = await failure(

@@ -12,6 +12,7 @@ import {
   classifyChatError,
   typedAddressChatMessage,
 } from './settings/ai-errors';
+import type { AiRequestUser } from './settings/ai-owner';
 import { AiSettingsService } from './settings/ai-settings.service';
 
 const AI_GRAPH_TOOL_NAME = 'create_canvas_graph';
@@ -160,11 +161,11 @@ Rules for graph planning:
     return system;
   }
 
-  async chat(dto: AiChatDto) {
+  async chat(dto: AiChatDto, user?: AiRequestUser) {
     let pinned: typeof fetch | undefined;
     try {
       const active = this.settings
-        ? await this.settings.resolveActive()
+        ? await this.settings.resolveActive(user)
         : { config: resolveLlmConfig() };
       const fetchImpl = active.fetchImpl;
       pinned = fetchImpl;

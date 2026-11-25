@@ -8,6 +8,7 @@ import { assertEmbeddableSql } from '../query/read-only-sql';
 import { iberoApiUrl } from '../ibero/ibero-api-url';
 import { collectSqlReferences, queryAccessError } from './sql-references';
 import { isPublicVisitor, PUBLIC_VISITOR_SWEEP_MS, PUBLIC_VISITOR_TTL_MS } from '../../shared/auth/public-visitor';
+import { findDeniedFunctions } from './denied-functions';
 
 export interface ColumnInfo {
   name: string;
@@ -274,6 +275,10 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
     const literal = `${sql}\n`.replace(/'/g, "''");
     const rows = await this.allAsync(`SELECT json_serialize_sql('${literal}') AS j`);
     const refs = collectSqlReferences(String(rows[0]?.['j'] ?? '{"error":true}'));
+    const denied = findDeniedFunctions(typeof rows[0]?.['j'] === 'string' ? rows[0]['j'] : '');
+    if (denied.length > 0) {
+      throw new BadRequestException(`Consulta no permitida: ${denied.join(', ')}`);
+    }
     if (refs.forbidden.length > 0) {
       throw new BadRequestException(`Consulta no permitida: ${refs.forbidden.join(', ')}`);
     }

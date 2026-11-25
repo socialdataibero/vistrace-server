@@ -22,6 +22,11 @@ function isNumericType(type: string): boolean {
   return /int|decimal|double|float|real|numeric|number|hugeint|bigint|smallint|tinyint|uinteger|ubigint|usmallint|utinyint/i.test(type);
 }
 
+// DuckDB treats identifiers that differ only in the case of ASCII letters as the same name.
+function foldTableName(name: string): string {
+  return name.replace(/[A-Z]/g, (c) => c.toLowerCase());
+}
+
 function normalizeIdText(value: string): string {
   return value.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 }
@@ -313,9 +318,10 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
   async assertCanReplace(tableName: string, username: string): Promise<void> {
     if (isReservedTableName(tableName)) throw new BadRequestException(`El nombre de tabla «${tableName}» no está permitido. Usa otro nombre.`);
     const tables = await this.getTables();
-    if (!tables.includes(tableName)) return;
-    const owners = this.tableMeta.get(tableName)?.owners ?? [];
-    if (owners.length !== 1 || owners[0] !== username) {
+    const existing = tables.find((t) => foldTableName(t) === foldTableName(tableName));
+    if (existing === undefined) return;
+    const owners = this.tableMeta.get(existing)?.owners ?? [];
+    if (existing !== tableName || owners.length !== 1 || owners[0] !== username) {
       throw new ConflictException(`El nombre de tabla ${tableName} ya está en uso`);
     }
   }
@@ -367,7 +373,7 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
     const existing = await this.getTables();
     let name = isReservedTableName(baseName) ? `${baseName}_1` : baseName;
     let suffix = 1;
-    while (existing.includes(name)) {
+    while (existing.some((t) => foldTableName(t) === foldTableName(name))) {
       name = `${baseName}_${suffix}`;
       suffix++;
     }

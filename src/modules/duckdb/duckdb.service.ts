@@ -586,7 +586,8 @@ function normalizeDuckDBType(type: string): string {
   if (/^(INT8|TINYINT)/.test(t)) return 'TINYINT';
   if (/^(UINT64|UBIGINT)/.test(t)) return 'UBIGINT';
   if (/^(UINT32|UINTEGER)/.test(t)) return 'UINTEGER';
-  if (/^(DECIMAL|NUMERIC)/.test(t)) return type.toUpperCase();
+  if (/^(DECIMAL|NUMERIC)\s*(\(\s*\d{1,2}\s*(,\s*\d{1,2}\s*)?\))?(\[\d{0,5}\])*$/.test(t)) return t;
+  if (/^(DECIMAL|NUMERIC)/.test(t)) return 'DOUBLE';
   if (/^(JSON|STRUCT|MAP|LIST|ARRAY)/.test(t)) return 'JSON';
   if (/^(BLOB|BINARY)/.test(t)) return 'BLOB';
   return 'VARCHAR';

@@ -1,4 +1,4 @@
-import { IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
 
 export class ExecuteQueryDto {
   @IsString()
@@ -12,5 +12,6 @@ export class ExecuteQueryLimitedDto {
   @IsOptional()
   @IsNumber()
   @Min(1)
+  @Max(10000, { message: 'El límite no puede ser mayor que 10000.' })
   limit?: number;
 }

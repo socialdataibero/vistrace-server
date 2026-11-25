@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import * as duckdb from 'duckdb';
 import * as fs from 'fs';
 import * as readline from 'readline';
@@ -6,7 +6,7 @@ import * as path from 'path';
 import { feature as topoFeature } from 'topojson-client';
 import { assertEmbeddableSql } from '../query/read-only-sql';
 import { iberoApiUrl } from '../ibero/ibero-api-url';
-import { collectSqlReferences } from './sql-references';
+import { collectSqlReferences, queryAccessError } from './sql-references';
 import { isPublicVisitor, PUBLIC_VISITOR_SWEEP_MS, PUBLIC_VISITOR_TTL_MS } from '../../shared/auth/public-visitor';
 
 export interface ColumnInfo {
@@ -270,19 +270,16 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
   }
 
   async assertQueryAccess(sql: string, username: string): Promise<void> {
-    const literal = sql.replace(/'/g, "''");
+    // DuckDB reads a trailing Unicode space differently when nothing follows it; every executor adds text after the SQL.
+    const literal = `${sql}\n`.replace(/'/g, "''");
     const rows = await this.allAsync(`SELECT json_serialize_sql('${literal}') AS j`);
     const refs = collectSqlReferences(String(rows[0]?.['j'] ?? '{"error":true}'));
     if (refs.forbidden.length > 0) {
       throw new BadRequestException(`Consulta no permitida: ${refs.forbidden.join(', ')}`);
     }
-    const existing = new Map((await this.getTables()).map((t) => [t.toLowerCase(), t]));
-    for (const name of refs.tables) {
-      const table = existing.get(name);
-      if (table && !this.isVisibleTo(table, username)) {
-        throw new ForbiddenException(`No tienes acceso a la tabla ${table}`);
-      }
-    }
+    const own = (await this.getTables()).filter((t) => this.isVisibleTo(t, username));
+    const problem = queryAccessError(refs, own);
+    if (problem) throw new BadRequestException(problem);
   }
 
   async assertOwnsTable(tableName: string, username: string): Promise<void> {

@@ -96,8 +96,15 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
       .filter(([, m]) => (m.owners ?? []).length > 0 && m.owners!.every(isPublicVisitor))
       .filter(([, m]) => now - (m.createdAt ?? 0) > PUBLIC_VISITOR_TTL_MS)
       .map(([name]) => name);
+    let catalog: string[] | null;
+    try {
+      catalog = await this.getTables();
+    } catch (err) {
+      this.logger.warn(`visitor sweep: catalog unreadable: ${(err as Error).message}`);
+      catalog = null;
+    }
     for (const name of expired) {
-      await this.runAsync(`DROP TABLE IF EXISTS "${name.replace(/"/g, '""')}"`);
+      if (catalog === null || catalog.includes(name)) await this.runAsync(`DROP TABLE IF EXISTS "${name.replace(/"/g, '""')}"`);
       this.tableMeta.delete(name);
     }
     if (expired.length > 0) this.saveMeta();
@@ -446,7 +453,9 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const safe = tableName.replace(/"/g, '""');
-    await this.runAsync(`DROP TABLE IF EXISTS "${safe}"`);
+    // A stale entry must not drop a table spelled differently (DuckDB folds ASCII case); an unreadable catalog keeps today's drop.
+    const catalog = await this.getTables().catch(() => null);
+    if (catalog === null || catalog.includes(tableName)) await this.runAsync(`DROP TABLE IF EXISTS "${safe}"`);
     this.tableMeta.delete(tableName);
     this.saveMeta();
   }

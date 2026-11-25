@@ -116,9 +116,22 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
       await this.runAsync(`SET allowed_directories = ['${safeUploads}']`);
       await this.runAsync(`SET enable_external_access = false`);
       await this.runAsync(`SET lock_configuration = true`);
+      await this.assertSandboxActive();
       this.logger.log(`DuckDB sandbox ${uploadsDir}`);
     } catch (err) {
       this.logger.warn(`cannot set sandbox: ${(err as Error).message}`);
+      throw err;
+    }
+  }
+
+  // The server must never answer queries without the DuckDB sandbox: read the settings back after setting them.
+  private async assertSandboxActive(): Promise<void> {
+    const rows = await this.allAsync(
+      "SELECT name, value FROM duckdb_settings() WHERE name IN ('enable_external_access', 'lock_configuration')",
+    );
+    const value = new Map(rows.map((r) => [String(r['name']), String(r['value'])]));
+    if (value.get('enable_external_access') !== 'false' || value.get('lock_configuration') !== 'true') {
+      throw new Error('DuckDB sandbox settings did not take effect');
     }
   }
 

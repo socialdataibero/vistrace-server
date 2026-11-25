@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import * as duckdb from 'duckdb';
 import * as fs from 'fs';
+import { randomUUID } from 'crypto';
 import * as readline from 'readline';
 import * as path from 'path';
 import { feature as topoFeature } from 'topojson-client';
@@ -503,7 +504,7 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
       return { columns, rows: [], rowCount: total, dataEmbedded: false };
     }
 
-    const tmpPath = path.join(process.cwd(), 'uploads', `__export_${Date.now()}.ndjson`);
+    const tmpPath = path.join(process.cwd(), 'uploads', `__export_${Date.now()}_${randomUUID()}.ndjson`);
     const safeTmp = tmpPath.replace(/\\/g, '/').replace(/'/g, "''");
     try {
       await this.runAsync(`COPY "${safe}" TO '${safeTmp}' (FORMAT JSON)`);
@@ -533,7 +534,7 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
         .join(', ');
       await this.runAsync(`CREATE TABLE "${safe}" (${colDefs})`);
     } else {
-      const tmpPath = path.join(process.cwd(), 'uploads', `__tmp_${Date.now()}.json`);
+      const tmpPath = path.join(process.cwd(), 'uploads', `__tmp_${Date.now()}_${randomUUID()}.json`);
       fs.writeFileSync(tmpPath, JSON.stringify(rows));
       try {
         const safeTmp = tmpPath.replace(/\\/g, '/').replace(/'/g, "''");
@@ -574,7 +575,7 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
     const urlExt = url.split('?')[0].split('.').pop()?.toLowerCase() ?? '';
     const resolvedFormat = urlExt === 'parquet' ? 'parquet' : (format === 'parquet' ? 'parquet' : 'csv');
     const ext = resolvedFormat === 'parquet' ? 'parquet' : 'csv';
-    const tmpPath = path.join(process.cwd(), 'uploads', `__ibero_${Date.now()}.${ext}`);
+    const tmpPath = path.join(process.cwd(), 'uploads', `__ibero_${Date.now()}_${randomUUID()}.${ext}`);
 
     const headers: Record<string, string> = {};
     if (downloadToken) headers['Authorization'] = downloadToken;

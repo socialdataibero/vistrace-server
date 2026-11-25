@@ -115,6 +115,8 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
     try {
       await this.runAsync(`SET allowed_directories = ['${safeUploads}']`);
       await this.runAsync(`SET enable_external_access = false`);
+      await this.runAsync(`SET autoinstall_known_extensions = false`);
+      await this.runAsync(`SET autoload_known_extensions = false`);
       await this.runAsync(`SET lock_configuration = true`);
       await this.assertSandboxActive();
       this.logger.log(`DuckDB sandbox ${uploadsDir}`);

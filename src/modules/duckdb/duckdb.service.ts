@@ -200,11 +200,18 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  private static readonly QUERY_ROW_CAP = 10_000;
+
   async executeQuery(sql: string): Promise<QueryResult> {
+    // Text after the user's SQL also makes DuckDB read it exactly as the access check does.
+    const cappedSql = `SELECT * FROM (${sql.replace(/;\s*$/, '')}\n) AS _q LIMIT ${DuckdbService.QUERY_ROW_CAP + 1}`;
     const [columns, rawRows] = await Promise.all([
       this.describeQuery(sql),
-      this.allAsync(sql),
+      this.allAsync(cappedSql),
     ]);
+    if (rawRows.length > DuckdbService.QUERY_ROW_CAP) {
+      throw new BadRequestException('La consulta devuelve más de 10000 filas. Agrega un LIMIT o agrupa los datos.');
+    }
     const rows = rawRows.map((r) => this.convertRow(r));
     const finalColumns = columns.length
       ? columns

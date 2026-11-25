@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as readline from 'readline';
 import * as path from 'path';
 import { feature as topoFeature } from 'topojson-client';
+import { isReservedTableName } from './reserved-table-names';
 import { assertEmbeddableSql } from '../query/read-only-sql';
 import { iberoApiUrl } from '../ibero/ibero-api-url';
 import { collectSqlReferences, queryAccessError } from './sql-references';
@@ -295,6 +296,7 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
   }
 
   async assertCanReplace(tableName: string, username: string): Promise<void> {
+    if (isReservedTableName(tableName)) throw new BadRequestException(`El nombre de tabla «${tableName}» no está permitido. Usa otro nombre.`);
     const tables = await this.getTables();
     if (!tables.includes(tableName)) return;
     const owners = this.tableMeta.get(tableName)?.owners ?? [];
@@ -348,7 +350,7 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
 
   async resolveTableName(baseName: string): Promise<string> {
     const existing = await this.getTables();
-    let name = baseName;
+    let name = isReservedTableName(baseName) ? `${baseName}_1` : baseName;
     let suffix = 1;
     while (existing.includes(name)) {
       name = `${baseName}_${suffix}`;

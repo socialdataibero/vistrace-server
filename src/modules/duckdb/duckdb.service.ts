@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import { randomUUID } from 'crypto';
 import * as readline from 'readline';
 import * as path from 'path';
+import * as os from 'os';
 import { feature as topoFeature } from 'topojson-client';
 import { isReservedTableName } from './reserved-table-names';
 import { assertEmbeddableSql } from '../query/read-only-sql';
@@ -171,10 +172,33 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
+  // DuckDB's error texts name files by their absolute path: keep the server's folders out of HTTP answers.
+  private static withoutServerFolders(message: string): string {
+    let home = '';
+    try { home = os.homedir(); } catch { /* no home folder */ }
+    // A query can make the text huge (a long string in a conversion error); cut it before the loops below. The "..."
+    // also lets the loop below remove a folder that the cut leaves unfinished.
+    let text = message.length > 4000 ? `${message.slice(0, 4000)}...` : message;
+    // The suggestion is the closest table name in the whole catalog, often another account's table.
+    text = text.replace(/(Table with name [^\n]* does not exist!)\nDid you mean "[^\n]*"\?/g, '$1');
+    for (const [folder, label] of [[process.cwd(), '.'], [home, '~']]) {
+      const root = path.parse(folder).root;
+      if (folder === root) continue;
+      // SQL text, which DuckDB repeats in its "LINE 1:" excerpt, holds paths with ' doubled.
+      const slashed = folder.replace(/\\/g, '/');
+      for (const spelling of new Set([folder, slashed, slashed.replace(/'/g, "''")])) {
+        text = text.split(spelling).join(label);
+        // The "LINE 1:" excerpt of the statement can cut a long path short and end it with "...".
+        for (let end = spelling.length - 1; end > root.length; end--) text = text.split(`${spelling.slice(0, end)}...`).join(`${label}/...`);
+      }
+    }
+    return text;
+  }
+
   private runAsync(sql: string): Promise<void> {
     return new Promise((resolve, reject) => {
       this.conn.run(sql, (err) =>
-        err ? reject(new BadRequestException(err.message)) : resolve(),
+        err ? reject(new BadRequestException(DuckdbService.withoutServerFolders(err.message))) : resolve(),
       );
     });
   }
@@ -183,7 +207,7 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
     return new Promise((resolve, reject) => {
       this.conn.all(sql, (err, rows) =>
         err
-          ? reject(new BadRequestException(err.message))
+          ? reject(new BadRequestException(DuckdbService.withoutServerFolders(err.message)))
           : resolve((rows ?? []) as Record<string, unknown>[]),
       );
     });

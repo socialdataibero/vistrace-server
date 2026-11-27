@@ -144,6 +144,7 @@ export class UsersService {
       username: string;
       display_name: string;
       download_token: string;
+      session_token: string | null;
       ibero_context: Record<string, unknown> | null;
       canvas: Record<string, unknown> | null;
     };
@@ -161,6 +162,7 @@ export class UsersService {
           username: string;
           display_name: string;
           download_token?: string;
+          session_token?: string | null;
           ibero_context?: Record<string, unknown> | null;
           canvas?: Record<string, unknown> | null;
         };
@@ -176,6 +178,7 @@ export class UsersService {
         username: body.result.username,
         display_name: body.result.display_name,
         download_token: body.result.download_token ?? '',
+        session_token: body.result.session_token ?? null,
         ibero_context: body.result.ibero_context ?? null,
         canvas: body.result.canvas ?? null,
       };
@@ -191,6 +194,7 @@ export class UsersService {
       username: iberoUser.username,
       role: UserRoleEnum.USER,
       source: 'ibero' as const,
+      ...(iberoUser.session_token ? { iberoSession: iberoUser.session_token } : {}),
     };
 
     const token = this._authService.signPayload(payload);

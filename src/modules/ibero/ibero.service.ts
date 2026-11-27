@@ -1,4 +1,4 @@
-import { BadGatewayException, BadRequestException, HttpException, Injectable, Logger } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { DuckdbService } from '../duckdb/duckdb.service';
 import { PublishAnalysisDto } from './dto/publish-analysis.dto';
 import { iberoApiUrl } from './ibero-api-url';
@@ -40,6 +40,13 @@ export class IberoService {
     }
 
     const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (res.status === 401) {
+      // Ibero Data rejected the publish token, not this vistrace session: a 401 here would make the client log the user out.
+      throw new HttpException(
+        { code: 'IBERO_REAUTH_REQUIRED', message: 'Tu permiso para guardar en Ibero Data venció o fue revocado. Vuelve a abrir vistrace desde Ibero Data.' },
+        HttpStatus.FORBIDDEN,
+      );
+    }
     if (!res.ok) {
       throw new HttpException(body, res.status);
     }

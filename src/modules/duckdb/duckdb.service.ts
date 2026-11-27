@@ -1,9 +1,10 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
 import * as duckdb from 'duckdb';
 import * as fs from 'fs';
-import * as readline from 'readline';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
+import { Readable, Transform } from 'stream';
+import { pipeline } from 'stream/promises';
 import { feature as topoFeature } from 'topojson-client';
 import { assertEmbeddableSql } from '../query/read-only-sql';
 import { iberoApiUrl } from '../ibero/ibero-api-url';
@@ -174,7 +175,8 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
 
   private convertValue(val: unknown): unknown {
     if (val === null || val === undefined) return null;
-    if (typeof val === 'bigint') return Number(val);
+    // Past 2^53 Number() silently rounds (long IDs change); those values travel as exact text instead.
+    if (typeof val === 'bigint') return Number.isSafeInteger(Number(val)) ? Number(val) : val.toString();
     return val;
   }
 
@@ -490,19 +492,9 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
       return { columns, rows: [], rowCount: total, dataEmbedded: false };
     }
 
-    const tmpPath = path.join(process.cwd(), 'uploads', `__export_${randomUUID()}.ndjson`);
-    const safeTmp = tmpPath.replace(/\\/g, '/').replace(/'/g, "''");
-    try {
-      await this.runAsync(`COPY "${safe}" TO '${safeTmp}' (FORMAT JSON)`);
-      const rows: Record<string, unknown>[] = [];
-      const rl = readline.createInterface({ input: fs.createReadStream(tmpPath), crlfDelay: Infinity });
-      for await (const line of rl) {
-        if (line.trim()) rows.push(this.convertRow(JSON.parse(line) as Record<string, unknown>));
-      }
-      return { columns, rows, rowCount: rows.length, dataEmbedded: true };
-    } finally {
-      try { fs.unlinkSync(tmpPath); } catch { /* already deleted */ }
-    }
+    // Read rows straight from DuckDB: going through a JSON file rounded integers past 2^53.
+    const rows = (await this.allAsync(`SELECT * FROM "${safe}"`)).map((r) => this.convertRow(r));
+    return { columns, rows, rowCount: rows.length, dataEmbedded: true };
   }
 
   async importTableData(
@@ -551,6 +543,31 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
     if (!url.startsWith(`${base}/`)) throw new BadRequestException('Only Ibero Data files can be imported');
   }
 
+  private static readonly IBERO_DOWNLOAD_MAX_BYTES = 500 * 1024 * 1024;
+  private static readonly IBERO_DOWNLOAD_TIMEOUT_MS = 5 * 60_000;
+
+  // Streams to disk with a byte cap instead of buffering the whole file in memory.
+  private async downloadToFile(res: Response, filePath: string): Promise<void> {
+    const max = DuckdbService.IBERO_DOWNLOAD_MAX_BYTES;
+    if (Number(res.headers.get('content-length') ?? 0) > max) {
+      throw new BadRequestException('The Ibero Data file is larger than 500 MB');
+    }
+    if (!res.body) throw new BadRequestException('Empty response from Ibero Data');
+    let received = 0;
+    const limit = new Transform({
+      transform(chunk: Buffer, _enc, cb) {
+        received += chunk.length;
+        cb(received > max ? new BadRequestException('The Ibero Data file is larger than 500 MB') : null, chunk);
+      },
+    });
+    try {
+      await pipeline(Readable.fromWeb(res.body as any), limit, fs.createWriteStream(filePath));
+    } catch (err) {
+      fs.rmSync(filePath, { force: true });
+      throw err instanceof BadRequestException ? err : new BadRequestException(`cannot download the file from Ibero Data: ${(err as Error).message}`);
+    }
+  }
+
   async importFromUrl(url: string, rawName: string, format: string, downloadToken?: string, username?: string): Promise<{ tableName: string; rowCount: number }> {
     const baseName = (rawName.replace(/[^a-zA-Z0-9_]/g, '_').substring(0, 60) || 'ibero_data');
     this.assertIberoUrl(url);
@@ -565,12 +582,11 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
     const headers: Record<string, string> = {};
     if (downloadToken) headers['Authorization'] = downloadToken;
 
-    const res = await fetch(url, { headers });
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(DuckdbService.IBERO_DOWNLOAD_TIMEOUT_MS) });
     this.logger.log(`[importFromUrl] status=${res.status} content-type=${res.headers.get('content-type')} url=${url}`);
     if (!res.ok) throw new BadRequestException(`cannot download the file from Ibero Data: HTTP ${res.status}`);
-    const buffer = Buffer.from(await res.arrayBuffer());
     fs.mkdirSync(path.join(process.cwd(), 'uploads'), { recursive: true });
-    fs.writeFileSync(tmpPath, buffer);
+    await this.downloadToFile(res, tmpPath);
 
     const safe = tableName.replace(/"/g, '""');
     const safeTmp = tmpPath.replace(/\\/g, '/').replace(/'/g, "''");

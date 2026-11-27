@@ -10,5 +10,6 @@ import { CanvasesService } from './canvases.service';
   ],
   controllers: [CanvasesController],
   providers: [CanvasesService],
+  exports: [CanvasesService],
 })
 export class CanvasesModule {}

@@ -61,7 +61,19 @@ export class CanvasesService implements OnModuleInit {
     }
   }
 
+  /** Workspaces of this user whose saved canvas mentions the table (source nodes, joins or SQL text). */
+  async workspacesUsingTable(username: string, tableName: string): Promise<Array<string | null>> {
+    const docs = await this.model.find({ username: username.toLowerCase() }).lean().exec();
+    return docs.filter((doc) => mentionsTable(JSON.stringify(doc.state), tableName)).map((doc) => doc.workspace ?? null);
+  }
+
   private key(username: string, workspace: string | null) {
     return { username: username.toLowerCase(), workspace };
   }
+}
+
+// shortcut: a text match on the saved canvas, so a column or string with the same name also counts; fine for a warning.
+export function mentionsTable(serializedState: string, tableName: string): boolean {
+  const escaped = tableName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^A-Za-z0-9_])${escaped}([^A-Za-z0-9_]|$)`, 'i').test(serializedState);
 }

@@ -13,6 +13,7 @@ import {
 import { IsArray, IsBoolean, IsOptional, IsString } from 'class-validator';
 import { DuckdbService, ColumnInfo } from '../duckdb/duckdb.service';
 import { JwtAuthGuard } from '../../shared/auth/jwt-auth.guard';
+import { CanvasesService } from '../canvases/canvases.service';
 
 class ImportTableDto {
   @IsString()
@@ -44,7 +45,10 @@ class ImportFromUrlDto {
 @UseGuards(JwtAuthGuard)
 @Controller('tables')
 export class TablesController {
-  constructor(private readonly duckdb: DuckdbService) { }
+  constructor(
+    private readonly duckdb: DuckdbService,
+    private readonly canvases: CanvasesService,
+  ) { }
 
   @Get()
   listTables(@Req() req) {
@@ -55,6 +59,13 @@ export class TablesController {
   async getSchema(@Req() req, @Param('name') name: string) {
     await this.duckdb.assertOwnsTable(name, req.user.username);
     return this.duckdb.getTableSchema(name);
+  }
+
+  // Lets the client warn before deleting a table that saved canvases still use.
+  @Get(':name/usage')
+  async getUsage(@Req() req, @Param('name') name: string) {
+    await this.duckdb.assertOwnsTable(name, req.user.username);
+    return { workspaces: await this.canvases.workspacesUsingTable(req.user.username, name) };
   }
 
   @Get(':name/export')

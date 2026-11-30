@@ -209,18 +209,6 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  async executeQuery(sql: string): Promise<QueryResult> {
-    const [columns, rawRows] = await Promise.all([
-      this.describeQuery(sql),
-      this.allAsync(sql),
-    ]);
-    const rows = rawRows.map((r) => this.convertRow(r));
-    const finalColumns = columns.length
-      ? columns
-      : this.inferColumns(rows);
-    return { columns: finalColumns, rows, totalRows: rows.length, sql };
-  }
-
   async executeQueryLimited(sql: string, limit = 250): Promise<QueryResult> {
     // A final semicolon is valid in a statement but not inside the subquery below.
     sql = sql.replace(/;\s*$/, '');

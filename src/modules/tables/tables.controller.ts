@@ -10,7 +10,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { IsArray, IsBoolean, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsOptional, IsString } from 'class-validator';
 import { DuckdbService, ColumnInfo } from '../duckdb/duckdb.service';
 import { JwtAuthGuard } from '../../shared/auth/jwt-auth.guard';
 import { CanvasesService } from '../canvases/canvases.service';

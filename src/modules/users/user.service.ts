@@ -280,45 +280,6 @@ export class UsersService {
     return obj;
   }
 
-  async findByIdentifier(identifier: string) {
-    const user = await this.model.findOne({
-      $or: [{ email: identifier }, { username: identifier }],
-    });
-
-    if (!user) {
-      throw new HttpException(
-        { message: ['USER_NOT_FOUND'] },
-        HttpStatus.NOT_FOUND,
-      );
-    }
-
-    return user;
-  }
-
-  async findById(id: string) {
-    try {
-      const user = await this.model.findById(id);
-      if (!user) {
-        throw new HttpException(
-          { message: ['USER_NOT_FOUND'] },
-          HttpStatus.NOT_FOUND,
-        );
-      }
-      return user;
-    } catch (error: any) {
-      if (error.name === 'CastError') {
-        throw new HttpException(
-          { message: ['INVALID_ID_FORMAT'] },
-          HttpStatus.BAD_REQUEST,
-        );
-      }
-      throw new HttpException(
-        { message: ['ERROR_FETCHING_USER'] },
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
-    }
-  }
-
   async findOne(filter = {}): Promise<User | null> {
     try {
       const result = await this.model.findOne(filter).exec();
@@ -332,53 +293,6 @@ export class UsersService {
     }
   }
 
-  async getProfile(authHeader: string) {
-    if (!authHeader) {
-      throw new HttpException(
-        { message: ['NO_TOKEN_PROVIDED'] },
-        HttpStatus.UNAUTHORIZED,
-      );
-    }
-
-    const parts = authHeader.split(' ');
-
-    if (parts.length !== 2 || parts[0] !== 'Bearer') {
-      throw new HttpException(
-        { message: ['INVALID_TOKEN_FORMAT'] },
-        HttpStatus.UNAUTHORIZED,
-      );
-    }
-
-    const token = parts[1];
-
-    try {
-      const decoded: any = this._authService.verifyToken(token);
-
-      const user = await this.findOne({
-        username: decoded.username.toLowerCase(),
-      });
-
-      if (!user) {
-        throw new HttpException(
-          { message: ['USER_NOT_FOUND'] },
-          HttpStatus.NOT_FOUND,
-        );
-      }
-
-      return this.sanitizeUser(user);
-    } catch (error: any) {
-      console.error(error);
-
-      if (error.status === HttpStatus.NOT_FOUND) {
-        throw error;
-      }
-
-      throw new HttpException(
-        { message: ['INVALID_OR_EXPIRED_TOKEN'] },
-        HttpStatus.UNAUTHORIZED,
-      );
-    }
-  }
   async updateUserAccess(id: string, updateData: UpdateUserAccessDto) {
     try {
       const updatedUser = await this.model.findByIdAndUpdate(

@@ -25,7 +25,6 @@ import { UserRoleEnum } from './enums/user-role.enum';
 import { Roles } from 'src/shared/auth/roles.decorator';
 import { PaginationDto } from 'src/shared/query/pagination.dto';
 import { UpdateUserAccessDto } from './dto/update-user-access.dto';
-import { ActiveGuard } from 'src/shared/auth/guards/access.guard';
 
 @Controller('users')
 export class UsersController {

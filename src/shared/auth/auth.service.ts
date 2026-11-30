@@ -3,7 +3,6 @@ import { sign, SignOptions } from 'jsonwebtoken';
 import { JwtPayload } from './jwt-payload.model';
 import { UsersService } from 'src/modules/users/user.service';
 import { User } from 'src/modules/users/schemas/user.schema';
-import * as jwt from 'jsonwebtoken';
 import { ConfigService } from '../config/config.service';
 @Injectable()
 export class AuthService {
@@ -24,8 +23,5 @@ export class AuthService {
     return this._userService.findOne({
       username: validatePayload.username.toLowerCase(),
     });
-  }
-  verifyToken(token: string): any {
-    return jwt.verify(token, this.jwtKey);
   }
 }

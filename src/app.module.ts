@@ -40,9 +40,7 @@ import { IberoModule } from './modules/ibero/ibero.module';
     IberoModule,
     MongooseModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: async (
-        configService: ConfigService,
-      ): Promise<MongooseModuleOptions> => {
+      useFactory: (configService: ConfigService): MongooseModuleOptions => {
         const uri = configService.getMongoConfig();
         return {
           uri: uri.uri,

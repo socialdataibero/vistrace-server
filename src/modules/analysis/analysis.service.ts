@@ -110,7 +110,7 @@ export class AnalysisService {
 
   private normalizeValue(value: unknown): string | null {
     if (value === null || value === undefined) return null;
-    const s = String(value).trim().toLowerCase()
+    const s = String(value as string | number | boolean).trim().toLowerCase()
       .normalize('NFD').replace(/[̀-ͯ]/g, '')
       .replace(/[^a-z0-9]+/g, '');
     if (!s) return null;

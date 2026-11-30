@@ -6,7 +6,7 @@ describe('IberoSessionChecker', () => {
   afterEach(() => { global.fetch = realFetch; });
 
   function answer(success: boolean) {
-    global.fetch = jest.fn(async () => new Response(JSON.stringify({ success }), { status: 200 })) as any;
+    global.fetch = jest.fn(() => Promise.resolve(new Response(JSON.stringify({ success }), { status: 200 }))) as any;
   }
 
   it('asks Ibero Data and caches an active answer for a minute', async () => {
@@ -27,7 +27,7 @@ describe('IberoSessionChecker', () => {
     const checker = new IberoSessionChecker();
     answer(true);
     await checker.isActive('t', 0);
-    global.fetch = jest.fn(async () => { throw new Error('down'); }) as any;
+    global.fetch = jest.fn(() => Promise.reject(new Error('down'))) as any;
     expect(await checker.isActive('t', 5 * 60_000)).toBe(true);
     expect(await checker.isActive('t', 11 * 60_000)).toBe(false);
     expect(await new IberoSessionChecker().isActive('other', 0)).toBe(false);

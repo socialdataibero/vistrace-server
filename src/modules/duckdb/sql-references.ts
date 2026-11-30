@@ -7,6 +7,9 @@ const ALLOWED_REF_TYPES = new Set(['BASE_TABLE', 'JOIN', 'SUBQUERY', 'EXPRESSION
 const DEFAULT_SCHEMAS = new Set(['', 'main']);
 const DEFAULT_CATALOGS = new Set(['', 'vistrace', 'memory']);
 
+/** A string field of the serialized AST; '' when missing. Any other value stays visible (never a default name). */
+const text = (v: unknown): string => (v === undefined || v === null ? '' : typeof v === 'string' ? v : JSON.stringify(v));
+
 export function collectSqlReferences(serialized: string): SqlReferences {
   const parsed = JSON.parse(serialized) as { error?: boolean; error_message?: string; statements?: unknown[] };
   if (parsed.error) {
@@ -34,9 +37,9 @@ function visit(value: unknown, tables: Set<string>, forbidden: Set<string>): voi
     if (!ALLOWED_REF_TYPES.has(type)) {
       forbidden.add(refLabel(node));
     } else if (type === 'BASE_TABLE') {
-      const schema = String(node['schema_name'] ?? '').toLowerCase();
-      const catalog = String(node['catalog_name'] ?? '').toLowerCase();
-      const name = String(node['table_name'] ?? '').toLowerCase();
+      const schema = text(node['schema_name']).toLowerCase();
+      const catalog = text(node['catalog_name']).toLowerCase();
+      const name = text(node['table_name']).toLowerCase();
       if (!DEFAULT_SCHEMAS.has(schema) || !DEFAULT_CATALOGS.has(catalog)) {
         forbidden.add([catalog, schema, name].filter(Boolean).join('.'));
       } else {

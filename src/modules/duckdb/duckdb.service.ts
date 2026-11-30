@@ -264,7 +264,8 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
   async assertQueryAccess(sql: string, username: string): Promise<void> {
     const literal = sql.replace(/'/g, "''");
     const rows = await this.allAsync(`SELECT json_serialize_sql('${literal}') AS j`);
-    const refs = collectSqlReferences(String(rows[0]?.['j'] ?? '{"error":true}'));
+    const serialized = rows[0]?.['j'];
+    const refs = collectSqlReferences(typeof serialized === 'string' ? serialized : '{"error":true}');
     if (refs.forbidden.length > 0) {
       throw new BadRequestException(`Consulta no permitida: ${refs.forbidden.join(', ')}`);
     }
@@ -647,7 +648,7 @@ function normalizeGeoData(
         const geojson = topoFeature(parsed as Parameters<typeof topoFeature>[0], objects[key] as Parameters<typeof topoFeature>[1]);
         const fc = geojson as { type: string; features?: GeoFeature[] };
         if (fc.type === 'FeatureCollection' && Array.isArray(fc.features)) {
-          features = features.concat(fc.features as GeoFeature[]);
+          features = features.concat(fc.features);
         } else {
           features.push(fc as GeoFeature);
         }

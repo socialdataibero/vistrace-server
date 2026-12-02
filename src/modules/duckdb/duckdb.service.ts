@@ -269,6 +269,14 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
     if (refs.forbidden.length > 0) {
       throw new BadRequestException(`Consulta no permitida: ${refs.forbidden.join(', ')}`);
     }
+    // Catalog views (pg_class, sqlite_master, duckdb_columns...) list every user's tables.
+    const internal = new Set(
+      (await this.allAsync('SELECT lower(view_name) AS v FROM duckdb_views() WHERE internal')).map((r) => String(r['v'])),
+    );
+    const blocked = refs.tables.filter((name) => internal.has(name));
+    if (blocked.length > 0) {
+      throw new BadRequestException(`Consulta no permitida: ${blocked.join(', ')}`);
+    }
     const existing = new Map((await this.getTables()).map((t) => [t.toLowerCase(), t]));
     for (const name of refs.tables) {
       const table = existing.get(name);

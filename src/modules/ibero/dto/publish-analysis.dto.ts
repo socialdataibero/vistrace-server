@@ -1,4 +1,4 @@
-import { IsIn, IsObject, IsOptional, IsString, IsUUID, Matches, MinLength } from 'class-validator';
+import { IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, Min, MinLength } from 'class-validator';
 
 export class PublishAnalysisDto {
   @IsString()
@@ -20,6 +20,12 @@ export class PublishAnalysisDto {
   @IsOptional()
   @IsUUID()
   analysisId?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(999999999)
+  analysisEditVersion?: number;
 
   @IsUUID()
   sourceResourceId: string;

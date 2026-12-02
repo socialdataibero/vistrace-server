@@ -31,7 +31,12 @@ export class IberoService {
     try {
       res = await fetch(endpoint, {
         method: dto.analysisId ? 'PUT' : 'POST',
-        headers: { Authorization: `Bearer ${dto.publishToken}` },
+        headers: {
+          Authorization: `Bearer ${dto.publishToken}`,
+          ...(dto.analysisId && dto.analysisEditVersion !== undefined
+            ? { 'If-Match': `"${dto.analysisEditVersion}"` }
+            : {}),
+        },
         body: form,
       });
     } catch (err) {

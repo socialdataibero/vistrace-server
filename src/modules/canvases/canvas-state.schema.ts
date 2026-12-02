@@ -1,7 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Schema as MongooseSchema } from 'mongoose';
 
-@Schema({ timestamps: true })
+@Schema({ timestamps: true, minimize: false })
 export class CanvasState {
   @Prop({ required: true, index: true })
   username!: string;

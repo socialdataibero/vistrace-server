@@ -1,7 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Schema as MongooseSchema } from 'mongoose';
 
-@Schema({ timestamps: true })
+@Schema({ timestamps: true, minimize: false })
 export class SharedView {
   @Prop({ required: true, unique: true, index: true })
   token!: string;

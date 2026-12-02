@@ -1,4 +1,4 @@
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
 import Anthropic from '@anthropic-ai/sdk';
 import type { Tool } from '@anthropic-ai/sdk/resources/messages';
 import { AiChatDto } from './dto/ai-chat.dto';
@@ -80,6 +80,8 @@ const canvasGraphTool: Tool = {
 
 @Injectable()
 export class AiService {
+  private readonly logger = new Logger(AiService.name);
+
   private getClient(): Anthropic {
     const apiKey = process.env.ANTHROPIC_API_KEY;
     if (!apiKey) throw new InternalServerErrorException('ANTHROPIC_API_KEY environment variable is not set');
@@ -199,8 +201,9 @@ Rules for graph planning:
         },
       };
     } catch (err) {
+      this.logger.error('AI provider request failed', err instanceof Error ? err.stack : String(err));
       throw new InternalServerErrorException(
-        err instanceof Error ? err.message : 'Unknown error',
+        'No se pudo completar la consulta de IA. Inténtalo de nuevo.',
       );
     }
   }

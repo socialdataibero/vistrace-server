@@ -408,6 +408,22 @@ export class DuckdbService implements OnModuleInit, OnModuleDestroy {
     return { columns, rowCount: Number(countRows[0]?.['cnt'] ?? 0) };
   }
 
+  /** Loads a new upload into a table the user already owns alone, then drops the old source file. */
+  async replaceTableFromDisk(
+    filePath: string,
+    tableName: string,
+    ext: string,
+    meta: TableMeta,
+    username: string,
+  ): Promise<{ columns: ColumnInfo[]; rowCount: number }> {
+    await this.assertOwnsTable(tableName, username);
+    await this.assertCanReplace(tableName, username);
+    const previousFile = this.tableMeta.get(tableName)?.storedFile;
+    const loaded = await this.loadFileFromDisk(filePath, tableName, ext, meta);
+    if (previousFile !== meta.storedFile) this.removeStoredFileIfUnused(previousFile);
+    return loaded;
+  }
+
   private async loadGeoFile(
     filePath: string,
     tableName: string,

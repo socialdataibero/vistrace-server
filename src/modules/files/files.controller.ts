@@ -8,6 +8,7 @@ import {
   NotFoundException,
   Param,
   Post,
+  Query,
   Req,
   UploadedFile,
   UploadedFiles,
@@ -74,7 +75,7 @@ export class FilesController {
       limits: { fileSize: MAX_FILE_SIZE },
     }),
   )
-  async uploadOne(@Req() req, @UploadedFile() file: Express.Multer.File) {
+  async uploadOne(@Req() req, @UploadedFile() file: Express.Multer.File, @Query('replace') replace?: string) {
     if (!file) throw new BadRequestException('No file received');
 
     const ext = path.extname(file.originalname).toLowerCase().slice(1);
@@ -83,14 +84,14 @@ export class FilesController {
       .replace(/^_+|_+$/g, '')
       .toLowerCase() || 'uploaded_data';
 
-    const tableName = await this.duckdb.resolveTableName(baseName, req.user.username);
+    const meta = { createdAt: Date.now(), fileSize: file.size, fileType: ext, originalName: file.originalname, storedFile: file.filename, owners: [req.user.username] };
+    // "replace" keeps the table name that the user's canvases already use instead of adding a _2 copy.
+    const tableName = replace || await this.duckdb.resolveTableName(baseName, req.user.username);
+    const load = replace
+      ? this.duckdb.replaceTableFromDisk(file.path, replace, ext, meta, req.user.username)
+      : this.duckdb.loadFileFromDisk(file.path, tableName, ext, meta);
 
-    const { columns, rowCount } = await this.duckdb.loadFileFromDisk(
-      file.path,
-      tableName,
-      ext,
-      { createdAt: Date.now(), fileSize: file.size, fileType: ext, originalName: file.originalname, storedFile: file.filename, owners: [req.user.username] },
-    ).catch((err) => {
+    const { columns, rowCount } = await load.catch((err) => {
       // A file that did not load into a table would never be listed or deleted again.
       fs.rmSync(file.path, { force: true });
       throw err;

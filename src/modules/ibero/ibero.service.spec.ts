@@ -10,7 +10,7 @@ describe('IberoService publish version', () => {
     folder: 'vistrace', sourceResourceId: 'r1', recipe: {},
   };
   let fetchMock: jest.SpyInstance;
-  const duckdb = { assertQueryAccess: jest.fn(), exportQueryToParquet: jest.fn(async () => Buffer.from('PAR1')) };
+  const duckdb = { assertQueryAccess: jest.fn(), exportQueryToParquet: jest.fn().mockResolvedValue(Buffer.from('PAR1')) };
 
   beforeEach(() => {
     process.env.IBERO_API_URL = dto.apiUrl;

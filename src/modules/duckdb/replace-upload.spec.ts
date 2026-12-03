@@ -17,7 +17,8 @@ describe('DuckdbService replaceTableFromDisk', () => {
   const meta = (storedFile: string, owner: string) => ({ createdAt: Date.now(), storedFile, owners: [owner] });
 
   beforeAll(async () => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vt-replace-'));
+    // realpath: on macOS tmpdir is /var/... but cwd (and the DuckDB sandbox) resolve to /private/var/...
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vt-replace-')));
     process.chdir(dir);
     fs.mkdirSync('uploads');
     service = new DuckdbService();

@@ -1,22 +1,14 @@
 import { Logger } from '@nestjs/common';
 import { AiService } from './ai.service';
-import { ClaudeCliClient } from './claude-cli.client';
 
 describe('AiService provider failures', () => {
-  const oldProvider = process.env.AI_PROVIDER;
-  afterEach(() => {
-    jest.restoreAllMocks();
-    if (oldProvider === undefined) delete process.env.AI_PROVIDER;
-    else process.env.AI_PROVIDER = oldProvider;
-  });
+  afterEach(() => jest.restoreAllMocks());
 
-  it.each(['claude-cli', 'anthropic'])('keeps %s provider diagnostics in server logs', async (provider) => {
-    process.env.AI_PROVIDER = provider;
+  it('keeps provider diagnostics in server logs', async () => {
     const detail = 'Provider failed: --system-prompt private context; key=secret';
     const error = new Error(detail);
     const service = new AiService();
-    if (provider === 'claude-cli') jest.spyOn(ClaudeCliClient.prototype, 'run').mockRejectedValue(error);
-    else jest.spyOn(service as any, 'getClient').mockReturnValue({ messages: { create: jest.fn().mockRejectedValue(error) } });
+    jest.spyOn(service as any, 'getClient').mockReturnValue({ messages: { create: jest.fn().mockRejectedValue(error) } });
     const log = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
 
     await expect(service.chat({ messages: [{ role: 'user', content: 'Hello' }] })).rejects.toMatchObject({

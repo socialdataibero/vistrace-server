@@ -62,7 +62,7 @@ const canvasGraphTool: Tool = {
         description:
           'Directed connections between nodes in this plan. ' +
           'Use nodes[].id for new nodes and existing node refs from the context when you want to attach a new node to the current canvas. ' +
-          'For joins, use toInputIndex 0 and 1 for left and right inputs.',
+          'For joins, use toInputIndex 0 and 1 for left and right inputs. For SQL nodes, 0 is input and 1 is input2.',
         items: {
           type: 'object',
           properties: {
@@ -125,7 +125,7 @@ Rules for graph planning:
 - Use "controls" only for interactive filtering controls.
 - Use "javascript" only when the user explicitly asks for JavaScript logic.
 - If there is already a matching From node for the requested table, prefer connecting downstream nodes to it instead of creating another From node.
-- For SQL nodes, DuckDB syntax is required and upstream aliases can be input, input1, input2, etc.
+- For SQL nodes, DuckDB syntax is required. A SQL node has two input ports: toInputIndex 0 is the alias input and toInputIndex 1 is the alias input2. Never reference input3 or more; use a join node or a chain of SQL nodes for a third table.
 - The summary must be concise, practical, and in the user's language.
 - Never say nodes were created if nodes is empty.`;
 

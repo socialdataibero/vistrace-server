@@ -2,7 +2,7 @@
 
 exports[`AiService characterization (default Anthropic path) request pins the full messages.create argument (system prompt and tool schema) 1`] = `
 {
-  "max_tokens": 1400,
+  "max_tokens": 4096,
   "messages": [
     {
       "content": "Show sales by region as a bar chart",

@@ -1,4 +1,7 @@
+import { classifyChatError } from '../settings/ai-errors';
+import { callCompatible } from './compatible.connector';
 import { LlmCall, runLlmChat } from './llm-chat';
+import { callOpenAi } from './openai.connector';
 import { LlmConfig, LlmHttpError, LlmRequest, LlmResponse } from './llm.types';
 
 const CONFIG: LlmConfig = {
@@ -193,12 +196,177 @@ describe('runLlmChat', () => {
     );
   });
 
-  it('truncated WITH tool input is returned', async () => {
+  it('anthropic: truncated WITH tool input throws with the configured limit', async () => {
     const call = fakeCall(ok({ truncated: true }));
+
+    await expect(
+      runLlmChat(
+        { ...CONFIG, provider: 'anthropic', maxOutputTokens: 4096 },
+        INPUT,
+        call as LlmCall,
+      ),
+    ).rejects.toThrow(
+      new Error(
+        'The model reached AI_MAX_OUTPUT_TOKENS (4096) before returning the plan. Raise AI_MAX_OUTPUT_TOKENS or lower the reasoning effort.',
+      ),
+    );
+  });
+
+  it('anthropic: the error of a cut answer with a tool object classifies as ai_truncated', async () => {
+    const call = fakeCall(ok({ truncated: true }));
+
+    const err = await runLlmChat(
+      { ...CONFIG, provider: 'anthropic' },
+      INPUT,
+      call as LlmCall,
+    ).catch((e: unknown) => e);
+
+    expect(classifyChatError(err)).toBe('ai_truncated');
+  });
+
+  it('anthropic: truncated WITH tool input after the auto retry also throws', async () => {
+    const call = fakeCall(httpError(400), ok({ truncated: true }));
+
+    await expect(
+      runLlmChat({ ...CONFIG, provider: 'anthropic' }, INPUT, call as LlmCall),
+    ).rejects.toThrow(
+      'The model reached AI_MAX_OUTPUT_TOKENS (8000) before returning the plan.',
+    );
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['openai', 'compatible'] as const)(
+    '%s: a complete tool call that comes with a cut flag is returned',
+    async (provider) => {
+      const call = fakeCall(ok({ truncated: true }));
+
+      const result = await runLlmChat(
+        { ...CONFIG, provider },
+        INPUT,
+        call as LlmCall,
+      );
+
+      expect(result.toolInput).toEqual({
+        summary: 'Done',
+        nodes: [],
+        edges: [],
+      });
+    },
+  );
+
+  it.each(['anthropic', 'openai', 'compatible'] as const)(
+    '%s: truncated without tool input throws',
+    async (provider) => {
+      const call = fakeCall(ok({ toolInput: null, truncated: true }));
+
+      await expect(
+        runLlmChat({ ...CONFIG, provider }, INPUT, call as LlmCall),
+      ).rejects.toThrow(
+        'The model reached AI_MAX_OUTPUT_TOKENS (8000) before returning the plan.',
+      );
+    },
+  );
+
+  describe('through the real connectors', () => {
+    const plan = {
+      summary: 'Listo',
+      nodes: [
+        {
+          id: 'g',
+          type: 'chart',
+          config: { variant: 'code', customCode: 'return Plot.plot({})' },
+        },
+      ],
+      edges: [],
+    };
+    const answer = (body: unknown) =>
+      (() =>
+        Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        )) as unknown as typeof fetch;
+
+    it('compatible: finish_reason length with a complete, parseable tool call returns the plan', async () => {
+      const fetchImpl = answer({
+        choices: [
+          {
+            finish_reason: 'length',
+            message: {
+              content: null,
+              tool_calls: [
+                {
+                  type: 'function',
+                  function: {
+                    name: 'create_canvas_graph',
+                    arguments: JSON.stringify(plan),
+                  },
+                },
+              ],
+            },
+          },
+        ],
+        usage: {},
+      });
+      const config: LlmConfig = {
+        provider: 'compatible',
+        model: 'm',
+        maxOutputTokens: 4096,
+        toolChoice: 'forced',
+        baseUrl: 'http://example.invalid',
+      };
+
+      const result = await runLlmChat(config, INPUT, (c, r) =>
+        callCompatible(c, r, fetchImpl),
+      );
+
+      expect(result.toolInput).toEqual(plan);
+    });
+
+    it('openai: incomplete with a completed function_call item returns the plan', async () => {
+      const fetchImpl = answer({
+        status: 'incomplete',
+        incomplete_details: { reason: 'max_output_tokens' },
+        output: [
+          {
+            type: 'function_call',
+            status: 'completed',
+            name: 'create_canvas_graph',
+            arguments: JSON.stringify(plan),
+          },
+          {
+            type: 'message',
+            status: 'incomplete',
+            content: [{ type: 'output_text', text: 'Además…' }],
+          },
+        ],
+        usage: {},
+      });
+
+      const result = await runLlmChat({ ...CONFIG }, INPUT, (c, r) =>
+        callOpenAi(c, r, fetchImpl),
+      );
+
+      expect(result.toolInput).toEqual(plan);
+    });
+  });
+
+  it('not truncated WITH tool input is returned', async () => {
+    const call = fakeCall(ok({ truncated: false }));
 
     const result = await runLlmChat(CONFIG, INPUT, call as LlmCall);
 
     expect(result.toolInput).toEqual({ summary: 'Done', nodes: [], edges: [] });
+  });
+
+  it('forced rejected, then auto answers complete: returned', async () => {
+    const call = fakeCall(httpError(400), ok());
+
+    const result = await runLlmChat(CONFIG, INPUT, call as LlmCall);
+
+    expect(result.toolInput).toEqual({ summary: 'Done', nodes: [], edges: [] });
+    expect(call).toHaveBeenCalledTimes(2);
   });
 
   it('no tool input and not truncated is returned as text', async () => {

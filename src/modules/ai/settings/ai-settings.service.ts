@@ -88,7 +88,7 @@ export interface ActiveLlmSettings {
 type SettingsDoc = AiSettings & { updatedAt?: Date | string | null };
 
 const DEFAULT_MAX_OUTPUT_TOKENS: Record<LlmProviderName, number> = {
-  anthropic: 1400,
+  anthropic: 4096,
   openai: 8000,
   compatible: 4096,
 };

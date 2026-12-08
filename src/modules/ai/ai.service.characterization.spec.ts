@@ -161,7 +161,7 @@ describe('AiService characterization (default Anthropic path)', () => {
         ].sort(),
       );
       expect(arg.model).toBe('claude-sonnet-4-6');
-      expect(arg.max_tokens).toBe(1400);
+      expect(arg.max_tokens).toBe(4096);
       expect(arg.messages).toEqual([
         { role: 'user', content: 'Show sales by region as a bar chart' },
         { role: 'assistant', content: 'Which year?' },

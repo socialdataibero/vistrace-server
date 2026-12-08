@@ -30,7 +30,7 @@ Los valores vacíos o con solo espacios cuentan como no definidos.
 | `OPENAI_BASE_URL`      | URL base para `openai` (`http` o `https`, sin usuario ni contraseña)                                                     | `https://api.openai.com/v1`                        |
 | `AI_BASE_URL`          | URL base para `compatible` (`http` o `https`, sin usuario ni contraseña)                                                 | obligatoria con `compatible`                       |
 | `AI_API_KEY`           | Llave para `compatible`; opcional porque los servidores locales no la piden                                              | ninguna                                            |
-| `AI_MAX_OUTPUT_TOKENS` | Límite de tokens de salida (entero positivo; con `anthropic`, como máximo 21333)                                         | `1400` anthropic, `8000` openai, `4096` compatible |
+| `AI_MAX_OUTPUT_TOKENS` | Límite de tokens de salida (entero positivo; con `anthropic`, como máximo 21333)                                         | `4096` anthropic, `8000` openai, `4096` compatible |
 | `AI_TOOL_CHOICE`       | `forced` (obliga a usar la herramienta) o `auto`                                                                         | `forced`                                           |
 | `AI_REASONING_EFFORT`  | Esfuerzo de razonamiento, una palabra en minúsculas (por ejemplo `low`). Solo se usa con `openai`                        | no se envía                                        |
 

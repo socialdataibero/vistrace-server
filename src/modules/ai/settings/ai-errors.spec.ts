@@ -97,7 +97,7 @@ describe('classifyChatError', () => {
     ],
     ['The OpenAI API did not answer within 120 seconds', 'ai_timeout'],
     [
-      'The model reached AI_MAX_OUTPUT_TOKENS (1400) before returning the plan.',
+      'The model reached AI_MAX_OUTPUT_TOKENS (4096) before returning the plan.',
       'ai_truncated',
     ],
   ])('maps the plain error "%s" to %s', (message, code) => {

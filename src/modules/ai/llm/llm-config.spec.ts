@@ -5,11 +5,11 @@ const MODEL_ERROR =
 
 describe('resolveLlmConfig', () => {
   describe('defaults', () => {
-    it('defaults to Anthropic claude-sonnet-4-6, 1400 tokens, forced tool choice', () => {
+    it('defaults to Anthropic claude-sonnet-4-6, 4096 tokens, forced tool choice', () => {
       expect(resolveLlmConfig({ ANTHROPIC_API_KEY: 'test-key' })).toEqual({
         provider: 'anthropic',
         model: 'claude-sonnet-4-6',
-        maxOutputTokens: 1400,
+        maxOutputTokens: 4096,
         toolChoice: 'forced',
         apiKey: 'test-key',
       });
@@ -103,7 +103,7 @@ describe('resolveLlmConfig', () => {
       });
       expect(config.provider).toBe('anthropic');
       expect(config.model).toBe('other-claude');
-      expect(config.maxOutputTokens).toBe(1400);
+      expect(config.maxOutputTokens).toBe(4096);
     });
 
     it('splits on the FIRST colon so model ids may contain colons and slashes', () => {
@@ -153,7 +153,7 @@ describe('resolveLlmConfig', () => {
         expect.objectContaining({
           provider: 'anthropic',
           model: 'claude-sonnet-4-6',
-          maxOutputTokens: 1400,
+          maxOutputTokens: 4096,
         }),
       );
       expect(
@@ -334,7 +334,7 @@ describe('resolveLlmConfig', () => {
       expect(
         resolveLlmConfig({ ANTHROPIC_API_KEY: 'k', AI_MAX_OUTPUT_TOKENS: ' ' })
           .maxOutputTokens,
-      ).toBe(1400);
+      ).toBe(4096);
     });
 
     it.each(['0', '-5', '1.5', '1e3', 'abc', '12abc', '99999999999999999999'])(

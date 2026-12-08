@@ -1,6 +1,6 @@
 // The one function the service uses: picks the connector, runs at most two
-// attempts (forced, then auto when forced tool choice is rejected) and checks
-// that the plan was not cut off by the output limit.
+// attempts (forced, then auto when forced tool choice is rejected) and refuses
+// an answer that the output limit may have cut.
 import { callAnthropic } from './anthropic.connector';
 import { callCompatible } from './compatible.connector';
 import { callOpenAi } from './openai.connector';
@@ -83,7 +83,12 @@ export async function runLlmChat(
   }
 
   const final = responses[responses.length - 1];
-  if (final.toolInput === null && final.truncated) {
+  // A cut Anthropic tool_use input can be partial; the other connectors only
+  // return a tool call whose arguments parsed whole.
+  if (
+    final.truncated &&
+    (final.toolInput === null || config.provider === 'anthropic')
+  ) {
     throw new Error(
       `The model reached AI_MAX_OUTPUT_TOKENS (${config.maxOutputTokens}) before returning the plan. Raise AI_MAX_OUTPUT_TOKENS or lower the reasoning effort.`,
     );

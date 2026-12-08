@@ -4,7 +4,7 @@ const DEFAULT_MODEL = 'anthropic:claude-sonnet-4-6';
 const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
 
 const DEFAULT_MAX_OUTPUT_TOKENS: Record<LlmProviderName, number> = {
-  anthropic: 1400,
+  anthropic: 4096,
   openai: 8000,
   compatible: 4096,
 };

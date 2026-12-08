@@ -1063,7 +1063,7 @@ describe('AiSettingsService', () => {
         {
           provider: 'anthropic',
           model: 'claude-x',
-          maxOutputTokens: 1400,
+          maxOutputTokens: 4096,
           toolChoice: 'forced',
           apiKey: KEY,
         },

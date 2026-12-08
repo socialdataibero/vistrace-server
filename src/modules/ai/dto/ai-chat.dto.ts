@@ -26,6 +26,9 @@ export class AiChatDto {
       status: 'idle' | 'running' | 'success' | 'error';
       summary: string;
       columns?: string[];
+      kind?: string;
+      drawState?: string;
+      code?: string;
     }[];
   };
 }
